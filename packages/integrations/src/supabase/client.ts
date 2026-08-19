@@ -28,6 +28,34 @@ export function createSupabaseAdminClient(config: SupabaseConfig): AppSupabaseCl
   });
 }
 
+/**
+ * A client that acts AS the signed-in user.
+ *
+ * The publishable key alone identifies the project, not a person, so
+ * `auth.uid()` is NULL and every RLS policy denies. Forwarding the caller's
+ * access token is what makes `auth.uid()` resolve inside Postgres, so the
+ * policies written in the migrations do the seller scoping automatically.
+ *
+ * This is the client API request handlers should use. `createSupabaseAdminClient`
+ * bypasses RLS entirely and is for trusted server-side work only - using it for
+ * a seller request would turn database-enforced isolation into a `where` clause
+ * somebody has to remember.
+ */
+export function createSupabaseUserClient(
+  config: SupabaseConfig,
+  accessToken: string,
+): AppSupabaseClient {
+  return createClient<Database>(config.url, config.anonKey, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+    },
+    global: {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    },
+  });
+}
+
 export function createSupabaseBrowserClient(
   config: SupabaseConfig,
 ): AppSupabaseClient {
