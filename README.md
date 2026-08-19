@@ -30,7 +30,7 @@ When a document describes a feature, check the status table below before assumin
 | Workspace | Package | State | What is actually there |
 |---|---|---|---|
 | `apps/web` | `@pakcommerce/web` | 🟡 **Partial** | Next.js 16 App Router. 6 dashboard pages, all rendering **hardcoded mock data**. Login/register **UI only** — the forms do not authenticate. |
-| `apps/api` | `@pakcommerce/api` | 🔴 **Skeleton** | Express 5 server. Exactly one route (`health`), mounted at `/health` and `/api/v1`. No business endpoints. |
+| `apps/api` | `@pakcommerce/api` | 🟡 **Partial** | Express 5. Product CRUD at `/api/v1/products` with bearer-token auth and seller scoping enforced by RLS, plus the health route. See [`docs/api.md`](docs/api.md). |
 | `apps/ml` | `@pakcommerce/ml` | ⚪ **Not scaffolded** | Config only (ruff, pytest, Python pin). No FastAPI app, no model. Runtime deps are commented out. |
 | `packages/shared` | `@pakcommerce/shared` | 🟡 **Written, unused, tested** | Zod contracts for products + workspaces, covered by 24 tests. **No app depends on it yet.** |
 | `packages/integrations` | `@pakcommerce/integrations` | 🟢 **Working** | Supabase client/admin factories + generated DB types. Used by both web and api. |
@@ -68,6 +68,7 @@ by remembering a `where` clause on each query.
 │   ├── config.toml             # Supabase CLI config
 │   └── migrations/             # Schema, append-only — the source of truth
 ├── docs/
+│   ├── api.md                  # API reference — endpoints, auth, error shapes
 │   ├── PROJECT_CONTEXT.md      # Vision, domain, principles, invariants
 │   ├── RUNBOOK.md              # How to install and run  ← start here
 │   ├── supabase-setup.md       # Supabase env + client usage
@@ -124,18 +125,19 @@ npx concurrently -n "web,api" -c "cyan,magenta" \
 |---|---|---|
 | `packages/shared` | 24 | Product and workspace Zod contracts — money in PKR minor units, single-primary-image, variant/option limits, archive invariant, search defaults |
 | `packages/integrations` | 14 | Supabase env resolution, the `SUPABASE_ANON_KEY` fallback, service-role handling, client factory options |
-| `apps/api` | 4 | Health route on both mounts, 404 behaviour, CORS origin |
+| `apps/api` | 33 | Health route, slug generation, search-document building, and the database⇄contract mapper |
 | `apps/web` | 11 | `getInitials`, `formatCurrency`, preference parsing and defaults |
 | `apps/ml` | 2 | Package import and Python version pin consistency |
 | **schema conformance** | **19** | Columns match the contract, enums match Zod, constraints reject bad data, `inventory_state` computes correctly |
 | **catalogue isolation** | **8** | A seller cannot read, insert, reassign or delete another seller's products or variants |
+| **product API** | **24** | Every endpoint end to end with real JWTs: auth, validation, atomic creation, and a seller's inability to touch another's products |
 | **identity isolation** | **14** | A seller cannot read another's profile, business details or workspaces; workspaces cannot be reassigned or hard-deleted |
 
-**96 tests total.** The last three suites need a database — run them with
+**149 tests total.** The last four suites need a database — run them with
 `npx supabase start` then `npm run test:integration`. They are kept out of `npm run test` so
 the unit suite stays runnable without Docker.
 
-**55 unit tests, 41 database tests.** The dashboards are deliberately untested — every component renders
+**82 unit tests, 65 database tests.** The dashboards are deliberately untested — every component renders
 hardcoded mock data, so a test over them would assert that a constant equals itself. Add
 component tests when those pages get real data.
 - **CD** builds artifacts on `main`. All deploy steps are **placeholders** and stay skipped until the repo variable `ENABLE_CD=true` is set.

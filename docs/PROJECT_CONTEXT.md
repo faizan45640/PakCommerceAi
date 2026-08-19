@@ -106,7 +106,7 @@ The **Built?** column reflects the actual database schema and code today.
 | **Seller** | Owner of a workspace. Each seller has completely isolated business data. | ✅ `seller_profiles`, `profiles` |
 | **Workspace** | The isolated environment where a seller manages their business. Everything belongs to a workspace. | ✅ `workspaces` table + Zod contract |
 | **Store** | A connected ecommerce platform belonging to a seller. A seller may connect multiple stores. | ❌ Not modelled |
-| **Product** | An item sold by the seller. Products may exist across multiple connected stores. | ✅ `products` table + Zod contract (T-020) |
+| **Product** | An item sold by the seller. Products may exist across multiple connected stores. | ✅ `products` table, Zod contract, and CRUD API (T-020, T-021) |
 | **Inventory** | The centralized stock state managed by PakCommerce AI. Connected stores synchronize with this central inventory. | 🟡 Per-variant stock on `product_variants`; `inventory_state` is a generated column. No sync engine yet |
 | **Order** | A purchase created by customers or synchronized from connected stores. | ❌ Not modelled |
 | **Customer** | A buyer with order history and conversation history. | ❌ Not modelled |
@@ -198,6 +198,8 @@ The proposal defines a 20-week, 8-phase plan. Current position: **end of Phase 3
 
 **`apps/api` — Express 5, port 4000**
 
+- Product CRUD at `/api/v1/products` - create, list/search, read, update, archive. Documented in `docs/api.md`
+- Bearer-token auth: the middleware verifies the token with Supabase and builds a request-scoped client carrying it, so RLS does the seller scoping. **No handler filters by seller**
 - One router (`healthRouter`), mounted at both `/health` and `/api/v1`
 - `src/app.ts` exports `createApp()`; `src/index.ts` loads env and binds the port. Split so the app can be driven in-process by tests
 - CORS restricted to `APP_URL`, JSON body parsing enabled
@@ -306,7 +308,7 @@ Unresolved questions that block or shape upcoming work. **Record the answer here
 
 | # | Decision | Why it matters |
 |---|---|---|
-| 1 | **Where does business logic live** — `apps/api` as the single backend, or Next.js server actions/route handlers for seller-facing reads with Express only for webhooks and AI? | Web currently bypasses the API entirely. Unresolved, this duplicates business logic across two runtimes. |
+| 1 | **Where does business logic live** — `apps/api` as the single backend, or Next.js server actions/route handlers for seller-facing reads with Express only for webhooks and AI? | **Still open, and now urgent.** T-021 put product CRUD in `apps/api`, but `apps/web` still talks to Supabase directly and calls no endpoint. Until the dashboard consumes this API the two runtimes drift apart. |
 | 2 | **Where does LangGraph run** — LangGraph.js in `packages/ai`, Python LangGraph in `apps/ml`, or a separate service? | `packages/ai` is a Node package; LangGraph is Python-first. Decides the language boundary of the agent. |
 | 3 | **Supabase Auth or custom JWT?** | `.env.example` carries both `JWT_SECRET`/`DATABASE_URL` and Supabase keys. Only one should survive. |
 | 4 | ~~**How is tenant isolation enforced**~~ **ANSWERED (T-020): Postgres RLS.** Policies ship in the same migration as the table. `createApiSupabaseAdminClient()` is the exception, for trusted server code only. | Set by `supabase/migrations/20260818100007_product_catalog_rls.sql`. Every new table follows it. |
