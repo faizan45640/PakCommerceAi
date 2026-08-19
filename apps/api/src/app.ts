@@ -1,6 +1,9 @@
 import cors from "cors";
 import express from "express";
 
+import { errorHandler } from "./middleware/error-handler.js";
+import { authenticate } from "./middleware/authenticate.js";
+import { productRouter } from "./products/product-router.js";
 import { healthRouter } from "./routes/health.js";
 
 export interface CreateAppOptions {
@@ -24,6 +27,16 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
 
   app.use("/health", healthRouter);
   app.use("/api/v1", healthRouter);
+
+  // Everything below requires a seller. `authenticate` turns the bearer token
+  // into a request-scoped Supabase client, which is what makes the RLS policies
+  // apply - without it every query would run as an anonymous caller and return
+  // nothing.
+  app.use("/api/v1/products", authenticate, productRouter);
+
+  // Last, and after every route: Express picks error handlers by arity and only
+  // consults the ones registered after the route that threw.
+  app.use(errorHandler);
 
   return app;
 }
