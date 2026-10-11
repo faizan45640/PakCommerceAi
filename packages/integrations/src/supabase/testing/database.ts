@@ -240,3 +240,78 @@ async function restoreRole(client: Client): Promise<void> {
     // Transaction already aborted; withRollback will clean it up.
   }
 }
+
+/**
+ * Inserts an order as whoever the connection currently is - the table owner by
+ * default, or a seller when called inside `asUser`.
+ *
+ * Defaults describe a valid draft with a delivery address, so it can be
+ * confirmed once it has an item. A test overrides only the field it is about.
+ */
+export async function insertOrder(
+  client: Client,
+  seller: Seller,
+  overrides: Record<string, unknown> = {},
+): Promise<string> {
+  const {
+    rows: [order],
+  } = await client.query<{ id: string }>(
+    `insert into public.orders
+       (workspace_id, seller_id, status, channel, payment_method,
+        customer_name, customer_phone, customer_city, customer_email,
+        customer_address_line, shipping_fee_amount_minor, note)
+     values ($1, $2, $3::public.order_status, $4::public.order_channel,
+             $5::public.order_payment_method, $6, $7, $8, $9, $10, $11, $12)
+     returning id`,
+    [
+      overrides.workspaceId ?? seller.workspaceId,
+      overrides.sellerId ?? seller.sellerId,
+      overrides.status ?? "draft",
+      overrides.channel ?? "manual",
+      overrides.paymentMethod ?? "cod",
+      overrides.customerName ?? "Ayesha Khan",
+      overrides.customerPhone ?? "03001234567",
+      overrides.customerCity ?? "Lahore",
+      overrides.customerEmail ?? null,
+      overrides.addressLine === undefined ? "12 Mall Road" : overrides.addressLine,
+      overrides.shippingFee ?? 0,
+      overrides.note ?? null,
+    ],
+  );
+
+  return order.id;
+}
+
+/** Inserts an order line as whoever the connection currently is. */
+export async function insertOrderItem(
+  client: Client,
+  seller: Seller,
+  orderId: string,
+  productId: string,
+  variantId: string,
+  overrides: Record<string, unknown> = {},
+): Promise<string> {
+  const {
+    rows: [item],
+  } = await client.query<{ id: string }>(
+    `insert into public.order_items
+       (order_id, workspace_id, seller_id, product_id, variant_id,
+        title, variant_title, sku, quantity, unit_price_amount_minor)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+     returning id`,
+    [
+      orderId,
+      overrides.workspaceId ?? seller.workspaceId,
+      overrides.sellerId ?? seller.sellerId,
+      overrides.productId ?? productId,
+      variantId,
+      overrides.title ?? "Lawn Kurta",
+      overrides.variantTitle ?? "Medium",
+      overrides.sku ?? null,
+      overrides.quantity ?? 2,
+      overrides.unitPrice ?? 250000,
+    ],
+  );
+
+  return item.id;
+}
