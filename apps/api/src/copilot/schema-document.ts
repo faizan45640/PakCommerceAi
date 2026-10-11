@@ -78,6 +78,35 @@ stock_movements (append-only history of stock changes; rows can never be edited 
   before_quantity_on_hand integer, after_quantity_on_hand integer,
   performed_by uuid, note text, created_at timestamptz
 
+orders
+  id uuid (PK), workspace_id uuid, seller_id uuid,
+  status enum(draft|confirmed|shipped|delivered|cancelled|returned),
+  channel enum(whatsapp|shopify|woocommerce|instagram|facebook|manual),
+  payment_method enum(cod|prepaid),
+  customer_name text, customer_phone text, customer_city text, customer_email text,
+  customer_address_line text,
+  subtotal_amount_minor bigint (paisa; always the sum of the order's lines),
+  shipping_fee_amount_minor integer (paisa),
+  total_amount_minor bigint (paisa) GENERATED = subtotal + shipping fee - never write it,
+  currency text (default 'PKR'), note text,
+  confirmed_at timestamptz, cancelled_at timestamptz, created_at timestamptz, updated_at timestamptz
+  Note: status only moves draft->confirmed|cancelled, confirmed->shipped|cancelled,
+  shipped->delivered|returned, delivered->returned. Anything else is refused by the database.
+  Orders are never deleted; they are cancelled.
+
+order_items (the lines of an order; join orders.id = order_items.order_id)
+  id uuid (PK), order_id uuid, workspace_id uuid, seller_id uuid, product_id uuid, variant_id uuid,
+  title text, variant_title text, sku text (snapshots taken when the line was added),
+  quantity integer, unit_price_amount_minor integer (paisa),
+  line_total_amount_minor bigint (paisa) GENERATED = quantity * unit price - never write it,
+  created_at timestamptz, updated_at timestamptz
+  Note: lines can only be added, changed or removed while the order is a draft.
+
+order_status_history (append-only timeline of an order's status; read-only)
+  id uuid (PK), order_id uuid, workspace_id uuid, seller_id uuid,
+  from_status enum (null on the first entry), to_status enum,
+  performed_by uuid, note text, created_at timestamptz
+
 product_list_view (a view, read-only, one row per product with rolled-up variant facts)
   id, workspace_id, seller_id, title, slug, description, status, tags, category_ids,
   search_text, created_at, updated_at, archived_at,
@@ -104,4 +133,7 @@ export const QUERYABLE_TABLES = [
   "product_list_view",
   "inventory",
   "stock_movements",
+  "orders",
+  "order_items",
+  "order_status_history",
 ] as const;
