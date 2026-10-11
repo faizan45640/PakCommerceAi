@@ -21,7 +21,7 @@ Sections describing vision, domain, philosophy, and invariants describe **where 
 
 Before writing code that depends on a feature, check [Implementation Status](#implementation-status). When in doubt, assume it does not exist.
 
-**Last verified against the codebase: 2026-10-11.** `npm run test` passed: 210 Node unit tests (api 119, shared 60, integrations 16, web 15). `npm run test:integration` passed against a freshly reset local database: 154 database tests (integrations 94, api 60). The 2 Python tests live in `apps/ml` and run under `npm run ci:ml`.
+**Last verified against the codebase: 2026-10-11.** `npm run test` passed: 259 Node unit tests (api 119, shared 109, integrations 16, web 15). `npm run test:integration` passed against a freshly reset local database: 221 database tests (integrations 161, api 60). The 2 Python tests live in `apps/ml` and run under `npm run ci:ml`.
 
 ---
 
@@ -108,13 +108,13 @@ The **Built?** column reflects the actual database schema and code today.
 | **Store** | A connected ecommerce platform belonging to a seller. A seller may connect multiple stores. | ❌ Not modelled |
 | **Product** | An item sold by the seller. Products may exist across multiple connected stores. | ✅ `products` table, Zod contract, and CRUD API (T-020, T-021) |
 | **Inventory** | The centralized stock state managed by PakCommerce AI. Connected stores synchronize with this central inventory. | 🟡 Per-variant stock on `product_variants` (on hand, reserved, threshold); `inventory_state` is generated from available stock. `inventory` is a read-only view in the contract's shape, and `stock_movements` records every change (T-029). `POST /api/v1/inventory/adjustments` changes stock and writes the movement atomically (T-030). No inventory list endpoint and no sync engine yet |
-| **Order** | A purchase created by customers or synchronized from connected stores. | ❌ Not modelled |
+| **Order** | A purchase created by customers or synchronized from connected stores. | 🟡 Schema only (T-035): `orders`, `order_items`, `order_status_history`, with the lifecycle enforced by the database. Zod contract in `packages/shared` (T-034). No API, no stock deduction on confirm, no sync |
 | **Customer** | A buyer with order history and conversation history. | ❌ Not modelled |
 | **Conversation** | Communication between customers and sellers. May contain AI interactions. | ❌ Not modelled |
 | **Courier** | A delivery provider connected by the seller. | ❌ Not modelled |
 | **AI Session** | An interaction between a customer or seller and one of the AI systems. | ❌ Not modelled |
 | **Insight** | A business observation generated from structured business data. | ❌ Not modelled |
-| **Audit Event** | A recorded system action for transparency and traceability. | 🟡 Stock changes only: `stock_movements` is append-only and records who, when, why and by how much. No general audit log |
+| **Audit Event** | A recorded system action for transparency and traceability. | 🟡 Stock changes (`stock_movements`) and order status changes (`order_status_history`): both append-only, both record who and when. No general audit log |
 
 ---
 
@@ -238,10 +238,12 @@ The proposal defines a 20-week, 8-phase plan. Current position: **Phase 3 is com
 
 ## Database schema
 
-Nine tables: `profiles`, `seller_profiles`, `workspaces`, `products`, `product_variants`,
-`product_images`, `categories`, `copilot_chats`, `stock_movements`.
-Six enums: `seller_verification_status`, `workspace_status`, `product_status`,
-`product_variant_status`, `inventory_state`, `stock_movement_reason`.
+Twelve tables: `profiles`, `seller_profiles`, `workspaces`, `products`, `product_variants`,
+`product_images`, `categories`, `copilot_chats`, `stock_movements`, `orders`, `order_items`,
+`order_status_history`.
+Nine enums: `seller_verification_status`, `workspace_status`, `product_status`,
+`product_variant_status`, `inventory_state`, `stock_movement_reason`, `order_status`,
+`order_channel`, `order_payment_method`.
 Two views: `product_list_view`, `inventory`.
 
 ✅ **`supabase/migrations/` now exists** and `supabase db reset` rebuilds the whole schema
@@ -266,6 +268,22 @@ target, a target below reserved stock, a no-op, and untracked variants. It is
 `SECURITY INVOKER`, so RLS applies. The inventory API calls it. The product API (initial
 stock on create) and the copilot's `updateProductStock` and `mutateDatabase` tools still
 write `quantity_on_hand` directly and leave no movement - they should be moved onto it.
+
+Orders take the opposite approach, so that gap cannot open. The order lifecycle is
+enforced by triggers rather than by whichever code writes an order:
+
+- an order is inserted as a `draft`, and its status moves only along the contract's
+  transition table (`order_status_transition_allowed`, pinned to `canTransition` by a test)
+- `order_status_history` is written by trigger on every change of status. Sellers have no
+  INSERT on it, so history can be neither skipped nor invented. A note for the entry is
+  passed with `set_config('pakcommerce.order_status_note', '...', true)` before the update
+- `subtotal_amount_minor` is recomputed from the lines on every write, and
+  `total_amount_minor` and `line_total_amount_minor` are generated columns
+- order lines can change only while the order is a draft
+- orders cannot be deleted by a seller; they are cancelled
+
+Confirming an order is meant to be the stock event. That is **not** built: nothing reserves
+or deducts stock when an order is confirmed. It belongs to the order confirmation service.
 
 ## Known defects
 

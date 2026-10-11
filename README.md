@@ -38,10 +38,12 @@ When a document describes a feature, check the status table below before assumin
 
 ### Database
 
-Nine tables: `profiles`, `seller_profiles`, `workspaces`, `products`, `product_variants`,
-`product_images`, `categories`, `copilot_chats`, `stock_movements`.
-Six enums: `seller_verification_status`, `workspace_status`, `product_status`,
-`product_variant_status`, `inventory_state`, `stock_movement_reason`.
+Twelve tables: `profiles`, `seller_profiles`, `workspaces`, `products`, `product_variants`,
+`product_images`, `categories`, `copilot_chats`, `stock_movements`, `orders`, `order_items`,
+`order_status_history`.
+Nine enums: `seller_verification_status`, `workspace_status`, `product_status`,
+`product_variant_status`, `inventory_state`, `stock_movement_reason`, `order_status`,
+`order_channel`, `order_payment_method`.
 Two views: `product_list_view`, `inventory`.
 
 Stock lives on `product_variants` (on hand, reserved, threshold). `inventory` is a read-only
@@ -50,7 +52,13 @@ view over it, and `stock_movements` is the append-only history of every change.
 transaction through the `adjust_stock` function. The product API and the copilot's stock
 tools do not go through it yet, so they still change quantities without a movement.
 
-Orders, customers, conversations, and couriers **do not exist yet**.
+Orders have a schema but no API yet: `orders`, `order_items` and `order_status_history`.
+The database enforces the lifecycle itself - an order starts as a draft, moves only along
+the contract's transition table, keeps a subtotal equal to its lines, freezes those lines
+once confirmed, and writes a history entry on every change of status. Confirming an order
+does not touch stock yet.
+
+Customers, conversations, and couriers **do not exist yet**.
 
 ✅ The schema is reproducible from source. `supabase/migrations/` holds every change and
 `npx supabase db reset` rebuilds the whole database on an empty Postgres. Migrations are
@@ -132,21 +140,23 @@ npx concurrently -n "web,api" -c "cyan,magenta" \
 
 | Workspace | Unit tests | Covers |
 |---|---|---|
-| `packages/shared` | 60 | Product, workspace, inventory, and API-envelope Zod contracts — money in PKR minor units, single-primary-image, variant/option limits, archive invariant, search defaults |
+| `packages/shared` | 109 | Product, workspace, inventory, order, and API-envelope Zod contracts — money in PKR minor units, single-primary-image, variant/option limits, archive invariant, search defaults |
 | `packages/integrations` | 16 | Supabase env resolution, the `SUPABASE_ANON_KEY` fallback, service-role handling, client factory options |
 | `apps/api` | 119 | Auth middleware, health, product mapping, and copilot tools (SQL preflight, schema document, provider selection, guarded mutations) |
 | `apps/web` | 15 | `getInitials`, `formatCurrency`, preference parsing, and the API-centric architecture guard |
 | `apps/ml` | 2 | Package import and Python version pin consistency |
 
-**210 Node unit tests** run under `npm run test`. The 2 Python tests run under `npm run ci:ml`.
+**259 Node unit tests** run under `npm run test`. The 2 Python tests run under `npm run ci:ml`.
 
-**154 database tests** need Postgres. Run them with `npx supabase start` then `npm run test:integration`. They stay out of `npm run test` so the unit suite runs without Docker.
+**221 database tests** need Postgres. Run them with `npx supabase start` then `npm run test:integration`. They stay out of `npm run test` so the unit suite runs without Docker.
 
 | Suite | Tests | Covers |
 |---|---|---|
 | `packages/integrations` schema conformance | 19 | Columns match the contract, enums match Zod, constraints reject bad data, `inventory_state` computes correctly |
 | `packages/integrations` catalogue isolation | 8 | A seller cannot read, insert, reassign, or delete another seller's products or variants |
 | `packages/integrations` inventory conformance | 22 | Movement and inventory columns match the contract, reasons match Zod, movements must add up and cannot be edited, state follows available stock, a workspace can still be removed |
+| `packages/integrations` order conformance | 48 | Order columns and enums match the contract, the transition table matches `canTransition` for all 36 pairs, totals are derived, lines freeze on confirm, status history writes itself and cannot be edited |
+| `packages/integrations` order isolation | 19 | A seller cannot read or change another seller's orders, lines or history, delete an order, or write a history entry by hand |
 | `packages/integrations` stock adjustment | 14 | `adjust_stock` writes quantity and movement together, refuses negative, below-reserved, unchanged and untracked, and cannot touch another seller's variant |
 | `packages/integrations` inventory isolation | 10 | A seller cannot read another's movements or inventory, record one in someone else's name, or edit or delete their own |
 | `packages/integrations` copilot chat isolation | 7 | A seller cannot read or change another seller's chats |
@@ -155,7 +165,7 @@ npx concurrently -n "web,api" -c "cyan,magenta" \
 | `apps/api` inventory API | 23 | Stock adjustments and movement history against a real database: every refusal, nothing written on refusal, filters, paging, isolation |
 | `apps/api` copilot tools | 13 | Read and guarded-write tools against a real database |
 
-**366 tests total.** Mock dashboard components are deliberately untested — a render test would assert that a constant equals itself. The copilot page is the one screen that calls the API, and it has no component test yet. Add component tests when a page reads real data.
+**482 tests total.** Mock dashboard components are deliberately untested — a render test would assert that a constant equals itself. The copilot page is the one screen that calls the API, and it has no component test yet. Add component tests when a page reads real data.
 
 - **CD** builds artifacts on `main`. All deploy steps are **placeholders** and stay skipped until the repo variable `ENABLE_CD=true` is set.
 
