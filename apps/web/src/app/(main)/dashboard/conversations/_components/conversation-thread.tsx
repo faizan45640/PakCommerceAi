@@ -279,8 +279,8 @@ export function ConversationThread({
   const days = groupByDay(messages);
 
   return (
-    <Card>
-      <CardHeader className="border-b bg-[#008069]/10 dark:bg-[#202c33]/70">
+    <Card className="flex h-full flex-col overflow-hidden">
+      <CardHeader className="shrink-0 border-b bg-[#008069]/10 dark:bg-[#202c33]/70">
         <CardTitle className="flex flex-wrap items-center justify-between gap-2 text-sm">
           <span className="flex min-w-0 items-center gap-2.5">
             <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-[#00a884] font-semibold text-white text-xs">
@@ -323,10 +323,10 @@ export function ConversationThread({
           </p>
         ) : null}
       </CardHeader>
-      <CardContent className="flex flex-col gap-3 pt-3">
+      <CardContent className="flex min-h-0 flex-1 flex-col gap-3 pt-3">
         <div
           ref={scrollRef}
-          className="flex max-h-[32rem] flex-col gap-3 overflow-y-auto rounded-lg border bg-[#efeae2] p-3 dark:bg-[#0b141a]"
+          className="flex min-h-[20rem] flex-1 flex-col gap-3 overflow-y-auto rounded-lg border bg-[#efeae2] p-3 dark:bg-[#0b141a]"
         >
           {olderError ? (
             <p role="alert" className="text-center text-destructive text-xs">

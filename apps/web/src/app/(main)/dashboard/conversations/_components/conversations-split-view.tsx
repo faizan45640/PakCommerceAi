@@ -13,9 +13,8 @@ import { OrderApprovalCard } from "./order-approval-card";
 
 const LIVE_POLL_MS = 5000;
 
-/** Inbox on the left, the selected WhatsApp thread in the middle, customer & orders on the right. */
+/** Side-by-side WhatsApp Web layout: Inbox (left), Thread (center), Customer & Orders (right). */
 export function ConversationsSplitView({ selectedId }: { selectedId?: string }) {
-  // A row the thread changed (marked read); the inbox swaps it in.
   const [updated, setUpdated] = React.useState<Conversation | null>(null);
   const [refreshTick, setRefreshTick] = React.useState(0);
   const bumpRefresh = React.useCallback(() => setRefreshTick((tick) => tick + 1), []);
@@ -27,11 +26,11 @@ export function ConversationsSplitView({ selectedId }: { selectedId?: string }) 
   }, [bumpRefresh]);
 
   return (
-    <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
-      <div className="xl:col-span-4">
+    <div className="grid grid-cols-1 gap-4 lg:h-[calc(100vh-11.5rem)] lg:min-h-[34rem] lg:grid-cols-12">
+      <div className="min-h-0 lg:col-span-4">
         <ConversationInbox selectedId={selectedId} updatedConversation={updated} refreshTick={refreshTick} />
       </div>
-      <div className="xl:col-span-5">
+      <div id="conversation-thread" className="min-h-0 lg:col-span-5">
         <ConversationThread
           key={selectedId ?? "none"}
           conversationId={selectedId}
@@ -51,7 +50,7 @@ export function ConversationsSplitView({ selectedId }: { selectedId?: string }) 
           }
         />
       </div>
-      <div className="flex flex-col gap-4 xl:col-span-3">
+      <div className="flex min-h-0 flex-col gap-4 lg:col-span-3 lg:overflow-y-auto lg:pr-1">
         <ConversationCustomerPanel
           key={selectedId ?? "none"}
           conversationId={selectedId}

@@ -168,6 +168,9 @@ export function ConversationInbox({ selectedId, updatedConversation, refreshTick
 
   function select(id: string) {
     router.replace(`${pathname}?c=${encodeURIComponent(id)}`, { scroll: false });
+    if (typeof window !== "undefined" && window.innerWidth < 1024) {
+      document.getElementById("conversation-thread")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
   }
 
   function toggleState(state: ConversationState, checked: boolean) {
@@ -181,14 +184,14 @@ export function ConversationInbox({ selectedId, updatedConversation, refreshTick
   const hasFilters = Boolean(debouncedSearch.trim()) || states.length > 0 || unreadOnly;
 
   return (
-    <Card>
-      <CardHeader>
+    <Card className="flex h-full flex-col overflow-hidden">
+      <CardHeader className="shrink-0 pb-3">
         <CardTitle className="flex items-center gap-2 text-sm">
-          <MessageSquare className="size-4 text-muted-foreground" />
-          Conversations
+          <MessageSquare className="size-4 text-[#00a884]" />
+          Chats
         </CardTitle>
       </CardHeader>
-      <CardContent className="flex flex-col gap-3">
+      <CardContent className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
         <div className="relative">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
@@ -257,7 +260,7 @@ export function ConversationInbox({ selectedId, updatedConversation, refreshTick
               : "No conversations yet — messages from WhatsApp buyers appear here."}
           </p>
         ) : (
-          <>
+          <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-1">
             <ul className="flex flex-col divide-y divide-border">
               {rows.map((conversation) => (
                 <li key={conversation.id}>
@@ -279,7 +282,7 @@ export function ConversationInbox({ selectedId, updatedConversation, refreshTick
                 {isLoadingMore ? "Loading..." : loadMoreError ? "Retry" : "Load more"}
               </Button>
             ) : null}
-          </>
+          </div>
         )}
       </CardContent>
     </Card>
@@ -305,40 +308,47 @@ function ConversationRow({
       onClick={onSelect}
       aria-current={selected ? "true" : undefined}
       className={cn(
-        "flex w-full flex-col gap-1 rounded-md px-2 py-2.5 text-left transition-colors hover:bg-muted/50",
-        selected && "bg-muted",
+        "flex w-full items-start gap-2.5 rounded-md px-2.5 py-2.5 text-left transition-colors hover:bg-muted/50",
+        selected && "border-l-2 border-[#00a884] bg-[#00a884]/10",
       )}
     >
-      <div className="flex items-center justify-between gap-2">
-        <span className={cn("truncate text-sm", unread ? "font-semibold" : "font-medium")}>{name}</span>
-        <span className="shrink-0 text-muted-foreground text-xs">{relativeTime(conversation.lastMessageAt)}</span>
+      <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-full bg-[#00a884]/15 font-semibold text-[#008069] text-xs dark:text-[#25d366]">
+        {name.slice(0, 2).toUpperCase()}
+      </span>
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <div className="flex items-center justify-between gap-2">
+          <span className={cn("truncate text-sm", unread ? "font-semibold" : "font-medium")}>{name}</span>
+          <span className={cn("shrink-0 text-xs", unread ? "font-medium text-[#00a884]" : "text-muted-foreground")}>
+            {relativeTime(conversation.lastMessageAt)}
+          </span>
+        </div>
+        {name !== phone ? <span className="text-muted-foreground text-xs">{phone}</span> : null}
+        <div className="flex items-center justify-between gap-2">
+          <span className="truncate text-muted-foreground text-xs">
+            {conversation.lastMessagePreview ? (
+              <>
+                {conversation.lastMessageSender ? (
+                  <span className="font-medium">{MESSAGE_SENDER_LABELS[conversation.lastMessageSender]}: </span>
+                ) : null}
+                {conversation.lastMessagePreview}
+              </>
+            ) : (
+              "No messages yet"
+            )}
+          </span>
+          {unread ? (
+            <Badge className="h-5 min-w-5 shrink-0 justify-center rounded-full bg-[#00a884] px-1.5 text-[10px] text-white hover:bg-[#00a884]">
+              <span className="sr-only">Unread messages: </span>
+              {conversation.unreadCount}
+            </Badge>
+          ) : null}
+        </div>
+        <StatusBadge
+          label={CONVERSATION_STATE_LABELS[conversation.state]}
+          tone={CONVERSATION_STATE_TONES[conversation.state]}
+          className="w-fit normal-case text-[10px]"
+        />
       </div>
-      {name !== phone ? <span className="text-muted-foreground text-xs">{phone}</span> : null}
-      <div className="flex items-center justify-between gap-2">
-        <span className="truncate text-muted-foreground text-xs">
-          {conversation.lastMessagePreview ? (
-            <>
-              {conversation.lastMessageSender ? (
-                <span className="font-medium">{MESSAGE_SENDER_LABELS[conversation.lastMessageSender]}: </span>
-              ) : null}
-              {conversation.lastMessagePreview}
-            </>
-          ) : (
-            "No messages yet"
-          )}
-        </span>
-        {unread ? (
-          <Badge className="h-5 min-w-5 shrink-0 justify-center rounded-full px-1.5 text-[10px]">
-            <span className="sr-only">Unread messages: </span>
-            {conversation.unreadCount}
-          </Badge>
-        ) : null}
-      </div>
-      <StatusBadge
-        label={CONVERSATION_STATE_LABELS[conversation.state]}
-        tone={CONVERSATION_STATE_TONES[conversation.state]}
-        className="w-fit normal-case text-[10px]"
-      />
     </button>
   );
 }
