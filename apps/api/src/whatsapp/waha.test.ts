@@ -132,4 +132,22 @@ describe("WahaProvider", () => {
     await provider.sendText("+923454655247", "Second message");
     await expect(provider.sendText("+923454655247", "Third message")).rejects.toThrow(/safety cap/i);
   });
+
+  it("remembers @lid JIDs from inbound and retries @c.us -> @lid on 500", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response("No LID for user", { status: 500 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ id: "waha-lid-1" }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const provider = new WahaProvider(CONFIG, { typingDelayMs: { min: 0, max: 0 }, minGapMs: 0 });
+    const id = await provider.sendText("+147575780941958", "Hello!");
+    expect(id).toBe("waha-lid-1");
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toMatchObject({
+      chatId: "147575780941958@c.us",
+    });
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toMatchObject({
+      chatId: "147575780941958@lid",
+    });
+  });
 });
