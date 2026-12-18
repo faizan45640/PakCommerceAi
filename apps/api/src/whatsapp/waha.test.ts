@@ -11,6 +11,7 @@ const CONFIG: WahaConfig = {
   webhookSecret: "hook-secret",
   session: "default",
   workspaceId: "1f501e85-f3ea-45be-a86f-ccfdcb9d2cec",
+  maxOutboundPerHour: 120,
 };
 
 describe("WAHA config & helpers", () => {
@@ -35,6 +36,7 @@ describe("WAHA config & helpers", () => {
       webhookSecret: "s",
       session: "default",
       workspaceId: "ws-1",
+      maxOutboundPerHour: 120,
     });
   });
 
@@ -109,21 +111,25 @@ describe("WahaProvider", () => {
     expect(parsed.statuses).toEqual([{ providerMessageId: "msg-1", status: "delivered" }]);
   });
 
-  it("sends text via WAHA /api/sendText", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({ id: "waha-msg-123" }), { status: 200 }),
+  it("sends text via WAHA /api/sendText with typing indicator and hourly cap", async () => {
+    const fetchMock = vi.fn().mockImplementation(() =>
+      Promise.resolve(new Response(JSON.stringify({ id: "waha-msg-123" }), { status: 200 })),
     );
     vi.stubGlobal("fetch", fetchMock);
 
-    const provider = new WahaProvider(CONFIG);
+    const provider = new WahaProvider(
+      { ...CONFIG, maxOutboundPerHour: 2 },
+      { typingDelayMs: { min: 1, max: 2 }, minGapMs: 0 },
+    );
     const id = await provider.sendText("+923454655247", "Waalaikum assalam!");
     expect(id).toBe("waha-msg-123");
-    expect(fetchMock).toHaveBeenCalledWith(
+    expect(fetchMock.mock.calls.map((c) => c[0])).toEqual([
+      "https://waha.example.com/api/startTyping",
+      "https://waha.example.com/api/stopTyping",
       "https://waha.example.com/api/sendText",
-      expect.objectContaining({
-        method: "POST",
-        headers: expect.objectContaining({ "X-Api-Key": "secret-key" }),
-      }),
-    );
+    ]);
+
+    await provider.sendText("+923454655247", "Second message");
+    await expect(provider.sendText("+923454655247", "Third message")).rejects.toThrow(/safety cap/i);
   });
 });

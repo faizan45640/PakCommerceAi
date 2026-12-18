@@ -15,8 +15,9 @@ export interface ActiveWhatsApp {
   workspaceId: string | null;
 }
 
-// One instance, so the simulator's record of sent messages survives between calls.
+// One instance, so the simulator's record of sent messages (and WAHA's rate-limit state) survives between calls.
 let simulator: SimulatorProvider | null = null;
+let cachedWaha: { key: string; provider: WahaProvider } | null = null;
 
 /** The configured adapter, or null when the selected provider's env is incomplete. */
 export function getActiveWhatsApp(env: NodeJS.ProcessEnv = process.env): ActiveWhatsApp | null {
@@ -35,7 +36,12 @@ export function getActiveWhatsApp(env: NodeJS.ProcessEnv = process.env): ActiveW
   }
   if (name === "waha") {
     const config = getWahaConfig(env);
-    return config ? { name, provider: new WahaProvider(config), workspaceId: config.workspaceId } : null;
+    if (!config) return null;
+    const key = JSON.stringify(config);
+    if (cachedWaha?.key !== key) {
+      cachedWaha = { key, provider: new WahaProvider(config) };
+    }
+    return { name, provider: cachedWaha.provider, workspaceId: config.workspaceId };
   }
   const config = getMetaCloudConfig(env);
   return config ? { name, provider: new MetaCloudProvider(config), workspaceId: config.workspaceId } : null;
