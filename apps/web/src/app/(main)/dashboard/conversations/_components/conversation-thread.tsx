@@ -2,7 +2,7 @@
 
 import * as React from "react";
 
-import { AlertCircle, Bot, Mic, Paperclip } from "lucide-react";
+import { AlertCircle, Bot, Check, CheckCheck, Mic, Paperclip } from "lucide-react";
 import type { Conversation, ConversationState, Message } from "@pakcommerce/shared/conversations";
 
 import { StatusBadge } from "@/components/dashboard/status-badge";
@@ -23,7 +23,6 @@ import { AiStatusStrip } from "./ai-status-strip";
 import {
   CONVERSATION_STATE_LABELS,
   CONVERSATION_STATE_TONES,
-  MESSAGE_SENDER_LABELS,
   buyerDisplayName,
   formatPhone,
 } from "./conversation-display";
@@ -46,15 +45,12 @@ export function ConversationThread({
   conversationId,
   onConversationUpdated,
   refreshTick = 0,
-  renderBuyerReply,
   renderApproval,
 }: {
   conversationId?: string;
-  /** Dev/demo: a "reply as the buyer" box under the thread (the buyer simulator). */
-  renderBuyerReply?: (conversation: Conversation) => React.ReactNode;
   /** Rendered above the composer when set; the parent decides when it has something to show. */
   renderApproval?: (conversation: Conversation) => React.ReactNode;
-  /** Bumped by the parent (for example the buyer simulator) to pull in new messages quietly. */
+  /** Bumped by the parent to pull in new messages quietly. */
   refreshTick?: number;
   /** Called with the conversation returned by mark-as-read so the inbox row updates. */
   onConversationUpdated?: (conversation: Conversation) => void;
@@ -284,11 +280,16 @@ export function ConversationThread({
 
   return (
     <Card>
-      <CardHeader>
+      <CardHeader className="border-b bg-[#008069]/10 dark:bg-[#202c33]/70">
         <CardTitle className="flex flex-wrap items-center justify-between gap-2 text-sm">
-          <span className="flex min-w-0 flex-col">
-            <span className="truncate">{name}</span>
-            {name !== phone ? <span className="font-normal text-muted-foreground text-xs">{phone}</span> : null}
+          <span className="flex min-w-0 items-center gap-2.5">
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-[#00a884] font-semibold text-white text-xs">
+              {name.slice(0, 2).toUpperCase()}
+            </span>
+            <span className="flex min-w-0 flex-col">
+              <span className="truncate">{name}</span>
+              {name !== phone ? <span className="font-normal text-muted-foreground text-xs">{phone}</span> : null}
+            </span>
           </span>
           <StatusBadge
             label={CONVERSATION_STATE_LABELS[conversation.state]}
@@ -322,8 +323,11 @@ export function ConversationThread({
           </p>
         ) : null}
       </CardHeader>
-      <CardContent className="flex flex-col gap-3">
-        <div ref={scrollRef} className="flex max-h-[32rem] flex-col gap-3 overflow-y-auto pr-2">
+      <CardContent className="flex flex-col gap-3 pt-3">
+        <div
+          ref={scrollRef}
+          className="flex max-h-[32rem] flex-col gap-3 overflow-y-auto rounded-lg border bg-[#efeae2] p-3 dark:bg-[#0b141a]"
+        >
           {olderError ? (
             <p role="alert" className="text-center text-destructive text-xs">
               {olderError}
@@ -333,7 +337,7 @@ export function ConversationThread({
             <Button
               variant="outline"
               size="sm"
-              className="self-center"
+              className="self-center bg-white/90 dark:bg-[#182229]"
               onClick={() => void loadOlder()}
               disabled={isLoadingOlder}
             >
@@ -344,8 +348,8 @@ export function ConversationThread({
             <p className="py-8 text-center text-muted-foreground text-sm">No messages in this conversation yet.</p>
           ) : (
             days.map((day) => (
-              <section key={day.key} className="flex flex-col gap-3">
-                <div className="self-center rounded-full bg-muted px-3 py-0.5 text-[10px] text-muted-foreground">
+              <section key={day.key} className="flex flex-col gap-2">
+                <div className="self-center rounded-md bg-white/90 px-3 py-0.5 font-medium text-[11px] text-zinc-600 shadow-xs dark:bg-[#182229] dark:text-zinc-300">
                   {day.label}
                 </div>
                 {day.messages.map((message) => (
@@ -390,22 +394,41 @@ export function ConversationThread({
               ) : (
                 <span />
               )}
-              <Button type="submit" size="sm" disabled={isSending || draft.trim() === ""}>
+              <Button
+                type="submit"
+                size="sm"
+                className="bg-[#00a884] text-white hover:bg-[#008f72]"
+                disabled={isSending || draft.trim() === ""}
+              >
                 {isSending ? "Sending..." : "Send"}
               </Button>
             </div>
           </form>
         ) : (
-          <>
-            {renderBuyerReply?.(conversation)}
-            <p className="px-1 text-muted-foreground text-xs">
-              To reply as the seller, take over this conversation first.
-            </p>
-          </>
+          <p className="px-1 text-muted-foreground text-xs">
+            To reply as the seller, take over this conversation first.
+          </p>
         )}
       </CardContent>
     </Card>
   );
+}
+
+function MessageStatusTicks({ status }: { status: Message["status"] }) {
+  if (status === "failed") {
+    return (
+      <span className="font-medium text-[10px] text-destructive" title={MESSAGE_STATUS_LABELS[status]}>
+        Failed
+      </span>
+    );
+  }
+  if (status === "read") {
+    return <CheckCheck className="size-3.5 text-[#53bdeb]" aria-label={MESSAGE_STATUS_LABELS[status]} />;
+  }
+  if (status === "delivered") {
+    return <CheckCheck className="size-3.5 text-zinc-500 dark:text-zinc-300" aria-label={MESSAGE_STATUS_LABELS[status]} />;
+  }
+  return <Check className="size-3.5 text-zinc-500 dark:text-zinc-300" aria-label={MESSAGE_STATUS_LABELS[status]} />;
 }
 
 function MessageBubble({ message }: { message: Message }) {
@@ -413,9 +436,9 @@ function MessageBubble({ message }: { message: Message }) {
 
   if (side === "center") {
     return (
-      <div className="self-center text-center text-muted-foreground text-xs italic">
+      <div className="self-center rounded-md bg-white/80 px-2.5 py-1 text-center text-[11px] text-zinc-600 italic shadow-xs dark:bg-[#182229] dark:text-zinc-300">
         {message.body}
-        <span className="ml-2 not-italic text-[10px]">{messageTime(message.createdAt)}</span>
+        <span className="ml-2 not-italic text-[10px] opacity-75">{messageTime(message.createdAt)}</span>
       </div>
     );
   }
@@ -424,23 +447,21 @@ function MessageBubble({ message }: { message: Message }) {
   const outbound = message.direction === "outbound";
 
   return (
-    <div className={cn("flex max-w-[80%] flex-col gap-0.5", side === "left" ? "items-start" : "items-end self-end")}>
-      {isAi ? (
-        <span className="inline-flex items-center gap-1 rounded-full bg-primary/15 px-1.5 py-0.5 font-medium text-[10px] text-primary">
-          <Bot className="size-3" />
-          AI
-        </span>
-      ) : (
-        <span className="text-[10px] text-muted-foreground">{MESSAGE_SENDER_LABELS[message.sender]}</span>
-      )}
+    <div className={cn("flex max-w-[82%] flex-col gap-0.5", side === "left" ? "items-start" : "items-end self-end")}>
       <div
         className={cn(
-          "flex flex-col gap-1.5 rounded-lg px-3 py-2 text-sm",
-          side === "left" && "bg-muted",
-          isAi && "border border-primary/30 bg-primary/10",
-          message.sender === "seller" && "bg-primary text-primary-foreground",
+          "flex flex-col gap-1 rounded-lg px-3 py-2 text-sm shadow-xs",
+          side === "left"
+            ? "rounded-tl-none bg-white text-zinc-900 dark:bg-[#202c33] dark:text-zinc-100"
+            : "rounded-tr-none bg-[#d9fdd3] text-zinc-900 dark:bg-[#005c4b] dark:text-zinc-100",
         )}
       >
+        {isAi ? (
+          <span className="inline-flex w-fit items-center gap-1 rounded-full bg-emerald-700/15 px-1.5 py-0.5 font-medium text-[10px] text-emerald-900 dark:bg-emerald-200/15 dark:text-emerald-200">
+            <Bot className="size-3" />
+            AI Agent
+          </span>
+        ) : null}
         {message.media.map((media, index) => {
           const chip = mediaChip(media);
           const content = (
@@ -461,15 +482,11 @@ function MessageBubble({ message }: { message: Message }) {
           );
         })}
         {message.body ? <p className="whitespace-pre-wrap break-words">{message.body}</p> : null}
+        <span className="mt-0.5 flex items-center justify-end gap-1 text-[10px] text-zinc-500 dark:text-zinc-300/80">
+          {messageTime(message.createdAt)}
+          {outbound ? <MessageStatusTicks status={message.status} /> : null}
+        </span>
       </div>
-      <span className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-        {messageTime(message.createdAt)}
-        {outbound ? (
-          <span className={message.status === "failed" ? "text-destructive" : undefined}>
-            · {MESSAGE_STATUS_LABELS[message.status]}
-          </span>
-        ) : null}
-      </span>
     </div>
   );
 }
