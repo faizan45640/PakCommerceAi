@@ -25,19 +25,33 @@ export interface WahaConfig {
   webhookSecret: string;
   session: string;
   workspaceId: string;
+  maxOutboundPerHour: number;
+}
+
+export interface WahaProviderOptions {
+  /** Jittered typing delay before sending (defaults to 1200–2500 ms). */
+  typingDelayMs?: { min: number; max: number };
+  /** Minimum gap between consecutive outbound messages (defaults to 1500 ms). */
+  minGapMs?: number;
 }
 
 const REQUIRED_ENV = ["WAHA_BASE_URL", "WAHA_API_KEY", "WAHA_WEBHOOK_SECRET", "WHATSAPP_WORKSPACE_ID"] as const;
+const DEFAULT_MAX_OUTBOUND_PER_HOUR = 120;
 
 /** Null (feature off) unless every required variable is set. */
 export function getWahaConfig(env: NodeJS.ProcessEnv = process.env): WahaConfig | null {
   if (REQUIRED_ENV.some((key) => !env[key]?.trim())) return null;
+  const rawCap = Number(env.WAHA_MAX_OUTBOUND_PER_HOUR);
+  const maxOutboundPerHour =
+    Number.isFinite(rawCap) && rawCap > 0 ? Math.floor(rawCap) : DEFAULT_MAX_OUTBOUND_PER_HOUR;
+
   return {
     baseUrl: env.WAHA_BASE_URL!.trim().replace(/\/+$/, ""),
     apiKey: env.WAHA_API_KEY!.trim(),
     webhookSecret: env.WAHA_WEBHOOK_SECRET!.trim(),
     session: env.WAHA_SESSION?.trim() || "default",
     workspaceId: env.WHATSAPP_WORKSPACE_ID!.trim(),
+    maxOutboundPerHour,
   };
 }
 
@@ -106,11 +120,24 @@ function readHeader(
   return typeof value === "string" ? value.trim() : undefined;
 }
 
+const ONE_HOUR_MS = 60 * 60 * 1000;
+
+function sleep(ms: number): Promise<void> {
+  return ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
+}
+
 export class WahaProvider implements WhatsAppProvider {
   private readonly config: WahaConfig;
+  private readonly typingDelayMs: { min: number; max: number };
+  private readonly minGapMs: number;
+  private sendQueue: Promise<void> = Promise.resolve();
+  private lastSentAt = 0;
+  private readonly sentTimestamps: number[] = [];
 
-  constructor(config: WahaConfig) {
+  constructor(config: WahaConfig, options: WahaProviderOptions = {}) {
     this.config = config;
+    this.typingDelayMs = options.typingDelayMs ?? { min: 1200, max: 2500 };
+    this.minGapMs = options.minGapMs ?? 1500;
   }
 
   /**
@@ -181,26 +208,91 @@ export class WahaProvider implements WhatsAppProvider {
     return { messages: [], statuses: [] };
   }
 
-  async sendText(to: string, body: string): Promise<string> {
-    const response = await fetch(`${this.config.baseUrl}/api/sendText`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Api-Key": this.config.apiKey,
-      },
-      body: JSON.stringify({
-        session: this.config.session,
-        chatId: toWahaChatId(to),
-        text: body,
-      }),
-    });
-
-    if (!response.ok) {
-      const reason = response.status === 401 || response.status === 403 ? "token" : "other";
-      throw new WhatsAppProviderError(`WAHA request failed (${response.status}).`, response.status, undefined, reason);
+  private async postTyping(endpoint: "startTyping" | "stopTyping", chatId: string): Promise<void> {
+    try {
+      await fetch(`${this.config.baseUrl}/api/${endpoint}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Api-Key": this.config.apiKey,
+        },
+        body: JSON.stringify({ session: this.config.session, chatId }),
+      });
+    } catch {
+      // Typing indicator is best-effort; never block a real reply if WAHA skips it.
     }
+  }
 
-    const data = (await response.json().catch(() => null)) as { id?: string; key?: { id?: string } } | null;
-    return data?.id ?? data?.key?.id ?? `waha-${randomUUID()}`;
+  private computeTypingDelay(body: string): number {
+    const { min, max } = this.typingDelayMs;
+    if (max <= 0) return 0;
+    const span = Math.max(0, max - min);
+    const lengthFactor = Math.min(1, body.length / 180);
+    const jitter = Math.random() * 0.35;
+    return Math.round(min + span * Math.min(1, lengthFactor * 0.75 + jitter));
+  }
+
+  private checkHourlyCap(now: number): void {
+    while (this.sentTimestamps.length > 0 && now - this.sentTimestamps[0]! > ONE_HOUR_MS) {
+      this.sentTimestamps.shift();
+    }
+    if (this.sentTimestamps.length >= this.config.maxOutboundPerHour) {
+      throw new WhatsAppProviderError(
+        "WAHA hourly outbound safety cap reached.",
+        429,
+        undefined,
+        "other",
+      );
+    }
+  }
+
+  async sendText(to: string, body: string): Promise<string> {
+    const run = async (): Promise<string> => {
+      const now = Date.now();
+      this.checkHourlyCap(now);
+
+      // Serialize outbound messages with a minimum gap to avoid burst-send flags.
+      const waitForGap = Math.max(0, this.lastSentAt + this.minGapMs - now);
+      if (waitForGap > 0) await sleep(waitForGap);
+
+      const chatId = toWahaChatId(to);
+      const typingMs = this.computeTypingDelay(body);
+      if (typingMs > 0) {
+        await this.postTyping("startTyping", chatId);
+        await sleep(typingMs);
+        await this.postTyping("stopTyping", chatId);
+      }
+
+      const response = await fetch(`${this.config.baseUrl}/api/sendText`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Api-Key": this.config.apiKey,
+        },
+        body: JSON.stringify({
+          session: this.config.session,
+          chatId,
+          text: body,
+        }),
+      });
+
+      this.lastSentAt = Date.now();
+
+      if (!response.ok) {
+        const reason = response.status === 401 || response.status === 403 ? "token" : "other";
+        throw new WhatsAppProviderError(`WAHA request failed (${response.status}).`, response.status, undefined, reason);
+      }
+
+      this.sentTimestamps.push(this.lastSentAt);
+      const data = (await response.json().catch(() => null)) as { id?: string; key?: { id?: string } } | null;
+      return data?.id ?? data?.key?.id ?? `waha-${randomUUID()}`;
+    };
+
+    const next = this.sendQueue.then(run, run);
+    this.sendQueue = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
   }
 }
