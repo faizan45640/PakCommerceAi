@@ -13,7 +13,7 @@ import { OrderApprovalCard } from "./order-approval-card";
 
 const LIVE_POLL_MS = 5000;
 
-/** Side-by-side WhatsApp Web layout: Inbox (left), Thread (center), Customer & Orders (right). */
+/** Side-by-side WhatsApp Web layout: Chats (left), Thread (center), Orders & Customer (right). */
 export function ConversationsSplitView({ selectedId }: { selectedId?: string }) {
   const [updated, setUpdated] = React.useState<Conversation | null>(null);
   const [refreshTick, setRefreshTick] = React.useState(0);
@@ -26,7 +26,7 @@ export function ConversationsSplitView({ selectedId }: { selectedId?: string }) 
   }, [bumpRefresh]);
 
   return (
-    <div className="grid grid-cols-1 gap-4 lg:h-[calc(100vh-11.5rem)] lg:min-h-[34rem] lg:grid-cols-12">
+    <div className="grid grid-cols-1 gap-3 lg:h-[calc(100dvh-8.5rem)] lg:min-h-[30rem] lg:grid-cols-12">
       <div className="min-h-0 lg:col-span-4">
         <ConversationInbox selectedId={selectedId} updatedConversation={updated} refreshTick={refreshTick} />
       </div>
@@ -50,17 +50,17 @@ export function ConversationsSplitView({ selectedId }: { selectedId?: string }) 
           }
         />
       </div>
-      <div className="flex min-h-0 flex-col gap-4 lg:col-span-3 lg:overflow-y-auto lg:pr-1">
-        <ConversationCustomerPanel
-          key={selectedId ?? "none"}
-          conversationId={selectedId}
-          updatedConversation={updated}
-        />
+      <div className="min-h-0 space-y-3 lg:col-span-3 lg:overflow-y-auto lg:pr-1">
         <ConversationOrders
-          key={selectedId ?? "none"}
+          key={`orders-${selectedId ?? "none"}`}
           conversationId={selectedId}
           updatedConversation={updated}
           refreshTick={refreshTick}
+        />
+        <ConversationCustomerPanel
+          key={`customer-${selectedId ?? "none"}`}
+          conversationId={selectedId}
+          updatedConversation={updated}
         />
       </div>
     </div>
