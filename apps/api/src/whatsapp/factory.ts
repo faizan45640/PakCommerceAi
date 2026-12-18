@@ -3,6 +3,7 @@ import { getMetaCloudConfig, MetaCloudProvider } from "./meta-cloud.js";
 import type { WhatsAppProvider } from "./provider.js";
 import { SimulatorProvider } from "./simulator.js";
 import { getTwilioConfig, TwilioProvider } from "./twilio.js";
+import { getWahaConfig, WahaProvider } from "./waha.js";
 
 export interface ActiveWhatsApp {
   name: WhatsAppProviderName;
@@ -31,6 +32,10 @@ export function getActiveWhatsApp(env: NodeJS.ProcessEnv = process.env): ActiveW
   if (name === "twilio") {
     const config = getTwilioConfig(env);
     return config ? { name, provider: new TwilioProvider(config), workspaceId: config.workspaceId } : null;
+  }
+  if (name === "waha") {
+    const config = getWahaConfig(env);
+    return config ? { name, provider: new WahaProvider(config), workspaceId: config.workspaceId } : null;
   }
   const config = getMetaCloudConfig(env);
   return config ? { name, provider: new MetaCloudProvider(config), workspaceId: config.workspaceId } : null;

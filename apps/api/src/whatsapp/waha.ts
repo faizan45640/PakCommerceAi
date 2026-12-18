@@ -1,0 +1,206 @@
+import { createHmac, randomUUID } from "node:crypto";
+
+import type { MessageMedia } from "@pakcommerce/shared";
+import { z } from "zod";
+
+import { safeEqual } from "./meta-cloud.js";
+import {
+  WhatsAppProviderError,
+  type DeliveryStatus,
+  type InboundMessage,
+  type ParsedInbound,
+  type StatusUpdate,
+  type WhatsAppProvider,
+} from "./provider.js";
+
+/**
+ * WAHA (WhatsApp HTTP API) adapter for self-hosted WhatsApp Web sessions.
+ *
+ * SPIKE-ONLY CONFIG, like Meta and Twilio: one session, one workspace, from env.
+ */
+
+export interface WahaConfig {
+  baseUrl: string;
+  apiKey: string;
+  webhookSecret: string;
+  session: string;
+  workspaceId: string;
+}
+
+const REQUIRED_ENV = ["WAHA_BASE_URL", "WAHA_API_KEY", "WAHA_WEBHOOK_SECRET", "WHATSAPP_WORKSPACE_ID"] as const;
+
+/** Null (feature off) unless every required variable is set. */
+export function getWahaConfig(env: NodeJS.ProcessEnv = process.env): WahaConfig | null {
+  if (REQUIRED_ENV.some((key) => !env[key]?.trim())) return null;
+  return {
+    baseUrl: env.WAHA_BASE_URL!.trim().replace(/\/+$/, ""),
+    apiKey: env.WAHA_API_KEY!.trim(),
+    webhookSecret: env.WAHA_WEBHOOK_SECRET!.trim(),
+    session: env.WAHA_SESSION?.trim() || "default",
+    workspaceId: env.WHATSAPP_WORKSPACE_ID!.trim(),
+  };
+}
+
+/** Normalizes a phone or JID into a WAHA chatId (`923001234567@c.us`). */
+export function toWahaChatId(phoneOrJid: string): string {
+  const trimmed = phoneOrJid.trim();
+  if (trimmed.includes("@")) return trimmed;
+  const digits = trimmed.replace(/^whatsapp:/i, "").replace(/[^\d]/g, "");
+  return `${digits}@c.us`;
+}
+
+/** Extracts an E.164-style `+digits` phone number from a direct WhatsApp JID, or null for groups/broadcasts. */
+export function fromWahaChatId(chatId: string): string | null {
+  const trimmed = chatId.trim();
+  if (!trimmed || trimmed.endsWith("@g.us") || trimmed === "status@broadcast") return null;
+  const local = trimmed.split("@")[0]?.replace(/[^\d]/g, "") ?? "";
+  return local ? `+${local}` : null;
+}
+
+const wahaMessagePayloadSchema = z.object({
+  id: z.string().min(1),
+  from: z.string().min(1),
+  fromMe: z.boolean().optional(),
+  body: z.string().nullable().optional(),
+  hasMedia: z.boolean().optional(),
+  media: z
+    .object({
+      url: z.string().min(1).optional(),
+      mimetype: z.string().optional(),
+    })
+    .nullable()
+    .optional(),
+  _data: z
+    .object({
+      notifyName: z.string().optional(),
+    })
+    .passthrough()
+    .optional(),
+});
+
+const wahaAckPayloadSchema = z.object({
+  id: z.string().min(1),
+  ack: z.number().int(),
+});
+
+const wahaWebhookSchema = z.object({
+  event: z.string(),
+  session: z.string().optional(),
+  payload: z.unknown(),
+});
+
+const ACK_MAP: Record<number, DeliveryStatus> = {
+  [-1]: "failed",
+  1: "sent",
+  2: "delivered",
+  3: "read",
+  4: "read",
+};
+
+function readHeader(
+  headers: Record<string, string | string[] | undefined>,
+  name: string,
+): string | undefined {
+  const value = headers[name] ?? headers[name.toLowerCase()];
+  if (Array.isArray(value)) return value[0]?.trim();
+  return typeof value === "string" ? value.trim() : undefined;
+}
+
+export class WahaProvider implements WhatsAppProvider {
+  private readonly config: WahaConfig;
+
+  constructor(config: WahaConfig) {
+    this.config = config;
+  }
+
+  /**
+   * Accepts either WAHA's `X-Webhook-Hmac` (HMAC-SHA512 over raw JSON body)
+   * or a direct `X-Webhook-Secret` header matching `WAHA_WEBHOOK_SECRET`.
+   */
+  verifyRequest(rawBody: Buffer, headers: Record<string, string | string[] | undefined>): boolean {
+    const hmacHeader = readHeader(headers, "x-webhook-hmac");
+    if (hmacHeader) {
+      const expected = createHmac("sha512", this.config.webhookSecret).update(rawBody).digest("hex");
+      return safeEqual(hmacHeader.toLowerCase(), expected.toLowerCase());
+    }
+
+    const secretHeader = readHeader(headers, "x-webhook-secret");
+    if (secretHeader) {
+      return safeEqual(secretHeader, this.config.webhookSecret);
+    }
+
+    return false;
+  }
+
+  async parseInbound(payload: unknown): Promise<ParsedInbound> {
+    const parsed = wahaWebhookSchema.safeParse(payload);
+    if (!parsed.success) return { messages: [], statuses: [] };
+
+    const { event } = parsed.data;
+
+    if (event === "message") {
+      const msg = wahaMessagePayloadSchema.safeParse(parsed.data.payload);
+      if (!msg.success || msg.data.fromMe) return { messages: [], statuses: [] };
+
+      const from = fromWahaChatId(msg.data.from);
+      if (!from) return { messages: [], statuses: [] };
+
+      const media: MessageMedia[] = [];
+      if (msg.data.media?.url) {
+        media.push({
+          url: msg.data.media.url,
+          contentType: msg.data.media.mimetype ?? "application/octet-stream",
+        });
+      }
+
+      const body = msg.data.body?.trim() ? msg.data.body : null;
+      if (body === null && media.length === 0) return { messages: [], statuses: [] };
+
+      const inbound: InboundMessage = {
+        providerMessageId: msg.data.id,
+        from,
+        profileName: msg.data._data?.notifyName?.trim() || null,
+        body,
+        media,
+      };
+      return { messages: [inbound], statuses: [] };
+    }
+
+    if (event === "message.ack") {
+      const ack = wahaAckPayloadSchema.safeParse(parsed.data.payload);
+      if (!ack.success) return { messages: [], statuses: [] };
+      const status = ACK_MAP[ack.data.ack];
+      if (!status) return { messages: [], statuses: [] };
+      const update: StatusUpdate = {
+        providerMessageId: ack.data.id,
+        status,
+      };
+      return { messages: [], statuses: [update] };
+    }
+
+    return { messages: [], statuses: [] };
+  }
+
+  async sendText(to: string, body: string): Promise<string> {
+    const response = await fetch(`${this.config.baseUrl}/api/sendText`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Api-Key": this.config.apiKey,
+      },
+      body: JSON.stringify({
+        session: this.config.session,
+        chatId: toWahaChatId(to),
+        text: body,
+      }),
+    });
+
+    if (!response.ok) {
+      const reason = response.status === 401 || response.status === 403 ? "token" : "other";
+      throw new WhatsAppProviderError(`WAHA request failed (${response.status}).`, response.status, undefined, reason);
+    }
+
+    const data = (await response.json().catch(() => null)) as { id?: string; key?: { id?: string } } | null;
+    return data?.id ?? data?.key?.id ?? `waha-${randomUUID()}`;
+  }
+}
