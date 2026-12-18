@@ -133,9 +133,19 @@ export function ConversationThread({
       fetchConversationById(workspaceId, conversationId),
       fetchMessages(conversationId, { workspaceId, limit: PAGE_SIZE }),
     ])
-      .then(([fresh, page]) => {
+      .then(async ([fresh, page]) => {
         if (ignore) return;
-        setConversation(fresh);
+        let next = fresh;
+        if (fresh.unreadCount > 0 && workspaceId && conversationId) {
+          try {
+            next = await markConversationRead(workspaceId, conversationId);
+            onUpdatedRef.current?.(next);
+          } catch {
+            // Best effort; next tick retries.
+          }
+        }
+        if (ignore) return;
+        setConversation(next);
         setMessages((current) => appendNewer(current, page.items));
         requestAnimationFrame(() => {
           const el = scrollRef.current;

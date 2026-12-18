@@ -1,4 +1,3 @@
-import { PageHeader } from "@/components/dashboard/page-header";
 import { StatusBadge } from "@/components/dashboard/status-badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
@@ -17,27 +16,25 @@ export default async function ConversationsPage({ searchParams }: ConversationsP
   const selectedId = candidate && UUID_PATTERN.test(candidate) ? candidate : undefined;
 
   return (
-    <div className="flex flex-col gap-4">
-      <PageHeader
-        title="WhatsApp Inbox"
-        description="Manage live buyer chats, review AI replies, and configure your WhatsApp sales agent."
-        actions={<StatusBadge label="WhatsApp" tone="success" />}
-      />
-
-      <Tabs defaultValue="conversations" className="flex flex-col gap-4">
+    <Tabs defaultValue="conversations" className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2.5">
+          <h1 className="font-semibold text-xl tracking-tight">WhatsApp Inbox</h1>
+          <StatusBadge label="WhatsApp" tone="success" />
+        </div>
         <TabsList className="gap-1">
           <TabsTrigger value="conversations">Inbox</TabsTrigger>
           <TabsTrigger value="settings">Agent Settings</TabsTrigger>
         </TabsList>
+      </div>
 
-        <TabsContent value="conversations" className="flex flex-col gap-4">
-          <ConversationsSplitView selectedId={selectedId} />
-        </TabsContent>
+      <TabsContent value="conversations" className="mt-0 flex flex-col">
+        <ConversationsSplitView selectedId={selectedId} />
+      </TabsContent>
 
-        <TabsContent value="settings" className="flex flex-col gap-4">
-          <AgentSettings />
-        </TabsContent>
-      </Tabs>
-    </div>
+      <TabsContent value="settings" className="mt-0 flex flex-col gap-4">
+        <AgentSettings />
+      </TabsContent>
+    </Tabs>
   );
 }
