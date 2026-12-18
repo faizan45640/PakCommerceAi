@@ -133,6 +133,7 @@ export class WahaProvider implements WhatsAppProvider {
   private sendQueue: Promise<void> = Promise.resolve();
   private lastSentAt = 0;
   private readonly sentTimestamps: number[] = [];
+  private readonly chatIdByFrom = new Map<string, string>();
 
   constructor(config: WahaConfig, options: WahaProviderOptions = {}) {
     this.config = config;
@@ -171,6 +172,7 @@ export class WahaProvider implements WhatsAppProvider {
 
       const from = fromWahaChatId(msg.data.from);
       if (!from) return { messages: [], statuses: [] };
+      this.chatIdByFrom.set(from, msg.data.from);
 
       const media: MessageMedia[] = [];
       if (msg.data.media?.url) {
@@ -255,7 +257,7 @@ export class WahaProvider implements WhatsAppProvider {
       const waitForGap = Math.max(0, this.lastSentAt + this.minGapMs - now);
       if (waitForGap > 0) await sleep(waitForGap);
 
-      const chatId = toWahaChatId(to);
+      const chatId = this.chatIdByFrom.get(to) ?? toWahaChatId(to);
       const typingMs = this.computeTypingDelay(body);
       if (typingMs > 0) {
         await this.postTyping("startTyping", chatId);
@@ -263,18 +265,29 @@ export class WahaProvider implements WhatsAppProvider {
         await this.postTyping("stopTyping", chatId);
       }
 
-      const response = await fetch(`${this.config.baseUrl}/api/sendText`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Api-Key": this.config.apiKey,
-        },
-        body: JSON.stringify({
-          session: this.config.session,
-          chatId,
-          text: body,
-        }),
-      });
+      const postSendText = (targetChatId: string) =>
+        fetch(`${this.config.baseUrl}/api/sendText`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Api-Key": this.config.apiKey,
+          },
+          body: JSON.stringify({
+            session: this.config.session,
+            chatId: targetChatId,
+            text: body,
+          }),
+        });
+
+      let response = await postSendText(chatId);
+      if (!response.ok && response.status === 500 && chatId.endsWith("@c.us")) {
+        const lidChatId = chatId.replace(/@c\.us$/, "@lid");
+        const retry = await postSendText(lidChatId);
+        if (retry.ok) {
+          this.chatIdByFrom.set(to, lidChatId);
+          response = retry;
+        }
+      }
 
       this.lastSentAt = Date.now();
 
