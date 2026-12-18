@@ -14,6 +14,7 @@ import { salesAgentRouter } from "./sales-agent/settings-router.js";
 import { workspaceRouter } from "./workspaces/workspace-router.js";
 import { copilotRouter } from "./copilot/copilot-router.js";
 import { createTwilioWebhookRouter } from "./whatsapp/twilio-router.js";
+import { createWahaWebhookRouter } from "./whatsapp/waha-router.js";
 import { createWhatsAppWebhookRouter } from "./whatsapp/webhook-router.js";
 import { createAgentRouter } from "./agent/agent-router.js";
 import { healthRouter } from "./routes/health.js";
@@ -46,6 +47,7 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
   // reads its own raw body. Public: authenticated by signature, not a token.
   app.use("/api/v1/webhooks/whatsapp", createWhatsAppWebhookRouter());
   app.use("/api/v1/webhooks/twilio", createTwilioWebhookRouter());
+  app.use("/api/v1/webhooks/waha", createWahaWebhookRouter());
 
   // Before express.json(): the agent router checks its token first, then parses its
   // own body, so a disabled or unauthenticated surface never reveals a parse error.
