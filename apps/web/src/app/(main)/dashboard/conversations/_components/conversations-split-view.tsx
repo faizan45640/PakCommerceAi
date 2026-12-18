@@ -26,7 +26,7 @@ export function ConversationsSplitView({ selectedId }: { selectedId?: string }) 
   }, [bumpRefresh]);
 
   return (
-    <div className="grid grid-cols-1 gap-3 lg:h-[calc(100dvh-8.5rem)] lg:min-h-[30rem] lg:grid-cols-12">
+    <div className="grid grid-cols-1 gap-3 lg:h-[calc(100dvh-9.75rem)] lg:min-h-[28rem] lg:grid-cols-12">
       <div className="min-h-0 lg:col-span-4">
         <ConversationInbox selectedId={selectedId} updatedConversation={updated} refreshTick={refreshTick} />
       </div>
@@ -50,7 +50,7 @@ export function ConversationsSplitView({ selectedId }: { selectedId?: string }) 
           }
         />
       </div>
-      <div className="min-h-0 space-y-3 lg:col-span-3 lg:overflow-y-auto lg:pr-1">
+      <div className="min-h-0 space-y-3 pb-12 lg:col-span-3 lg:overflow-y-auto lg:pr-1">
         <ConversationOrders
           key={`orders-${selectedId ?? "none"}`}
           conversationId={selectedId}
