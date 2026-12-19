@@ -12,10 +12,12 @@ from typing import Any
 
 MAX_QUANTITY = 20
 
-# Bare short answers. With a pending draft these decide confirm / cancel deterministically.
+# Bare short answers. With a draft or summary these decide confirm / cancel deterministically.
 _YES = re.compile(
-    r"^\s*(?:ji\s+)?(?:haan|han|haa|yes|yeah|yep|ok|okay|confirm|theek hai|thik hai|ji|done|sure"
-    r"|kar do|ok confirm|yes confirm|haan confirm|haan kar do|ہاں|جی|جی ہاں)(?:\s+ji)?[\s.!]*$",
+    r"^\s*(?:(?:g|ji|jee)\s+)?(?:haan|han|haa|hn|hanji|g|ji|jee|yes|yeah|yep|ok|okay|confirm"
+    r"|theek hai|thik hai|sahi hai|bilkul|done|sure|kar do|kardo|kr do|krdo|kar dein|kr dein"
+    r"|ok confirm|yes confirm|haan confirm|haan kar do|ji haan|g haan|g ji|jee haan"
+    r"|ہاں|جی|جی ہاں|👍|✅)(?:\s+(?:g|ji|jee|👍|✅))?[\s.!]*$",
     re.IGNORECASE,
 )
 _NO = re.compile(

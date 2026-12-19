@@ -10,7 +10,7 @@ import pytest
 import respx
 from app.intents import IntentResult
 from app.main import create_app
-from app.orders import violates_policy
+from app.orders import is_bare_yes, violates_policy
 from app.tools_client import ToolsClient
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
@@ -540,3 +540,57 @@ def test_pending_lookup_failure_blocks_order_actions(chat: Chat, shop: Shop) -> 
     show_summary(chat)
     out = chat.say("haan", "order_confirm", [draft_call(), AIMessage("Seller follow up karega.")])
     assert shop.count("createOrderDraft") == 0 and out["orderEvents"] == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "G",
+        "g",
+        "ji",
+        "jee",
+        "hn",
+        "hanji",
+        "g haan",
+        "g ji",
+        "kar dein",
+        "kr dein",
+        "kr do",
+        "kardo",
+        "bilkul",
+        "sahi hai",
+        "done",
+        "👍",
+        "haan 👍",
+    ],
+)
+def test_pakistani_short_affirmatives(text: str) -> None:
+    assert is_bare_yes(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "G lekin 10000 mein final kar dein",
+        "yes place 5 to Lahore street 3",
+        "haan delivery free karo",
+    ],
+)
+def test_non_bare_affirmatives_rejected(text: str) -> None:
+    assert not is_bare_yes(text)
+
+
+def test_summary_survives_question_turn_then_g_creates_draft(chat: Chat, shop: Shop) -> None:
+    show_summary(chat)
+    # Buyer interrupts to ask about delivery/COD; summary stays alive in state.
+    mid = chat.say(
+        "delivery charges kitnay hon gay?",
+        "policy",
+        [AIMessage("Delivery charges Rs 250, total Rs 5250 COD.")],
+        policyText="Delivery: Standard charges: Rs 250. Payment: Cash on Delivery (COD).",
+    )
+    assert mid["orderEvents"] == [] and shop.count("createOrderDraft") == 0
+    # Next turn buyer replies "G" -> advances straight to createOrderDraft without re-summarizing.
+    out = chat.say("G", "order_confirm", [draft_call(), AIMessage("Draft PC-1001. HAAN?")])
+    assert shop.count("createOrderDraft") == 1
+    assert out["orderEvents"] == [{"type": "draft_created", "orderId": "o1"}]
