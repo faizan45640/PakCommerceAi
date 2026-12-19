@@ -26,9 +26,11 @@ type Looked = { key: string; context: CustomerContext } | { key: string; error: 
 export function ConversationCustomerPanel({
   conversationId,
   updatedConversation,
+  refreshTick = 0,
 }: {
   conversationId?: string;
   updatedConversation?: Conversation | null;
+  refreshTick?: number;
 }) {
   const [loaded, setLoaded] = React.useState<Loaded | null>(null);
   const [looked, setLooked] = React.useState<Looked | null>(null);
@@ -78,7 +80,7 @@ export function ConversationCustomerPanel({
     return () => {
       ignore = true;
     };
-  }, [workspaceId, key, customerId, phone, attempt]);
+  }, [workspaceId, key, customerId, phone, attempt, refreshTick]);
 
   if (!conversationId) return null;
 

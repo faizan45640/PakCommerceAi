@@ -64,6 +64,7 @@ export function ConversationsSplitView({ selectedId }: { selectedId?: string }) 
             key={`customer-${selectedId}`}
             conversationId={selectedId}
             updatedConversation={updated}
+            refreshTick={refreshTick}
           />
           <ConversationOrders
             key={`orders-${selectedId}`}
