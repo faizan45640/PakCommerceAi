@@ -16,7 +16,7 @@ describe("stores shared contracts", () => {
     expect(parsed.provider).toBe("shopify");
     expect(parsed.storeUrl).toBe("https://my-shop.myshopify.com");
     if (parsed.provider === "shopify") {
-      expect(parsed.credentials.apiVersion).toBe("2025-01");
+      expect(parsed.credentials.apiVersion).toBe("2026-01");
     }
   });
 

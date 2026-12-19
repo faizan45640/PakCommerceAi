@@ -1,6 +1,11 @@
 import type { ShopifyCredentials } from "@pakcommerce/shared";
 
 import {
+  refreshShopifyToken,
+  requestShopifyClientCredentialsToken,
+  type ShopifyOAuthConfig,
+} from "./shopify-oauth.js";
+import {
   parsePriceToMinor,
   StoreConnectorError,
   stripHtml,
@@ -8,6 +13,12 @@ import {
   type StoreConnectionInfo,
   type StoreConnector,
 } from "./types.js";
+
+export interface ShopifyConnectorOptions {
+  oauthConfig?: ShopifyOAuthConfig;
+  onCredentialsRefreshed?: (next: ShopifyCredentials) => Promise<void>;
+  refreshBufferMs?: number;
+}
 
 interface ShopifyShopResponse {
   shop?: { name?: string; currency?: string };
@@ -55,21 +66,71 @@ function nextLinkUrl(linkHeader: string | null): string | null {
 export class ShopifyStoreConnector implements StoreConnector {
   readonly provider = "shopify" as const;
   private readonly storeUrl: string;
-  private readonly credentials: ShopifyCredentials;
+  private readonly shopDomain: string;
+  private credentials: ShopifyCredentials;
   private readonly fetchImpl: typeof fetch;
+  private readonly options: ShopifyConnectorOptions;
   private cachedCurrency = "PKR";
 
-  constructor(storeUrl: string, credentials: ShopifyCredentials, fetchImpl: typeof fetch = fetch) {
+  constructor(
+    storeUrl: string,
+    credentials: ShopifyCredentials,
+    fetchImpl: typeof fetch = fetch,
+    options: ShopifyConnectorOptions = {},
+  ) {
     this.storeUrl = storeUrl.replace(/\/+$/, "");
+    this.shopDomain = this.storeUrl.replace(/^https?:\/\//i, "").replace(/\/.*$/, "").toLowerCase();
     this.credentials = credentials;
     this.fetchImpl = fetchImpl;
+    this.options = options;
   }
 
   private endpoint(path: string): string {
     return `${this.storeUrl}/admin/api/${this.credentials.apiVersion}${path}`;
   }
 
+  private async ensureFreshToken(): Promise<void> {
+    const expiresAt = this.credentials.expiresAt;
+    if (!expiresAt) return;
+    const expiryMs = Date.parse(expiresAt);
+    if (!Number.isFinite(expiryMs)) return;
+
+    const bufferMs = this.options.refreshBufferMs ?? 60_000;
+    if (Date.now() < expiryMs - bufferMs) return;
+
+    const oauth = this.options.oauthConfig;
+    if (!oauth?.clientId || !oauth?.clientSecret) return;
+
+    let refreshed: ShopifyCredentials | null = null;
+    if (this.credentials.refreshToken) {
+      refreshed = await refreshShopifyToken({
+        shop: this.shopDomain,
+        clientId: oauth.clientId,
+        clientSecret: oauth.clientSecret,
+        refreshToken: this.credentials.refreshToken,
+        apiVersion: this.credentials.apiVersion,
+        fetchImpl: this.fetchImpl,
+      });
+    } else if (this.credentials.grantType === "client_credentials") {
+      refreshed = await requestShopifyClientCredentialsToken({
+        shop: this.shopDomain,
+        clientId: oauth.clientId,
+        clientSecret: oauth.clientSecret,
+        apiVersion: this.credentials.apiVersion,
+        fetchImpl: this.fetchImpl,
+      });
+    }
+
+    if (refreshed) {
+      this.credentials = refreshed;
+      if (this.options.onCredentialsRefreshed) {
+        await this.options.onCredentialsRefreshed(refreshed);
+      }
+    }
+  }
+
   private async request(url: string): Promise<Response> {
+    await this.ensureFreshToken();
     let response: Response;
     try {
       response = await this.fetchImpl(url, {
