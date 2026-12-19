@@ -5,7 +5,6 @@ import {
   Camera,
   Link as LinkIcon,
   Plus,
-  Sparkles,
   Star,
   Trash2,
   UploadCloud,
@@ -30,24 +29,6 @@ interface ImageStudioProps {
   onChange: (images: StudioImage[]) => void;
 }
 
-const SAMPLE_IMAGES = [
-  {
-    name: "Classic Navy Kurta",
-    url: "https://images.unsplash.com/photo-1597983073493-88cd35cf93b0?auto=format&fit=crop&w=800&q=80",
-  },
-  {
-    name: "Lawn Fabric Detail",
-    url: "https://images.unsplash.com/photo-1617627143750-d86bc21e42bb?auto=format&fit=crop&w=800&q=80",
-  },
-  {
-    name: "Embroidered Collar",
-    url: "https://images.unsplash.com/photo-1583743814966-8936f5b7be1a?auto=format&fit=crop&w=800&q=80",
-  },
-  {
-    name: "Peshawari Leather Chappal",
-    url: "https://images.unsplash.com/photo-1549298916-b41d501d3772?auto=format&fit=crop&w=800&q=80",
-  },
-];
 
 export function ImageStudio({ images, onChange }: ImageStudioProps) {
   const [urlInput, setUrlInput] = useState("");
@@ -99,7 +80,7 @@ export function ImageStudio({ images, onChange }: ImageStudioProps) {
     if (!files || files.length === 0) return;
 
     toast.info(
-      "Direct device upload requires cloud storage configuration. Please paste an image URL or choose from sample images.",
+      "Direct device upload requires cloud storage configuration. Please paste an image URL.",
       { duration: 5000 },
     );
 
@@ -191,25 +172,6 @@ export function ImageStudio({ images, onChange }: ImageStudioProps) {
               </Button>
             </div>
 
-            {/* Quick Sample Photos */}
-            <div className="mt-5 pt-4 border-t border-border/40">
-              <span className="text-[11px] text-muted-foreground block mb-2 font-medium">
-                Testing? Click to load sample Pakistani product photos:
-              </span>
-              <div className="flex flex-wrap items-center justify-center gap-1.5">
-                {SAMPLE_IMAGES.map((sample) => (
-                  <button
-                    key={sample.name}
-                    type="button"
-                    onClick={() => handleAddImageUrl(sample.url)}
-                    className="inline-flex items-center gap-1 text-[11px] rounded-full border bg-background px-2.5 py-0.5 text-muted-foreground hover:border-primary hover:text-foreground transition-colors"
-                  >
-                    <Sparkles className="size-2.5 text-amber-500" />
-                    {sample.name}
-                  </button>
-                ))}
-              </div>
-            </div>
           </div>
         ) : (
           /* Active State: Main Cover + Gallery Grid */

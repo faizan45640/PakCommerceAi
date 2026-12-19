@@ -10,7 +10,7 @@ import {
   lastAssistantMessageIsCompleteWithApprovalResponses,
   type UIMessage,
 } from "ai";
-import { CheckCircle2, Loader2, PackageSearch, Truck, XCircle } from "lucide-react";
+import { CheckCircle2, Loader2, PackageSearch, XCircle } from "lucide-react";
 
 const WRITE_TOOLS = new Set([
   "mutateDatabase",
@@ -322,19 +322,9 @@ function ToolCallCard({
       }
     | undefined;
 
-  const label =
-    toolName === "searchProducts"
-      ? "Your products"
-      : toolName === "getCourierPerformance"
-        ? "Couriers"
-        : "Your shop";
+  const label = toolName === "searchProducts" ? "Your products" : "Your shop";
 
-  const icon =
-    toolName === "getCourierPerformance" ? (
-      <Truck className="size-3.5" />
-    ) : (
-      <PackageSearch className="size-3.5" />
-    );
+  const icon = <PackageSearch className="size-3.5" />;
 
   const summary = running
     ? "Checking…"

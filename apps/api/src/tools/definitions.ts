@@ -1,5 +1,4 @@
 import type { SellerContext } from "../middleware/seller-context.js";
-import { getCourierPerformanceTool } from "../copilot/tools/read/courier-performance.js";
 import { getCustomerProfileTool } from "../copilot/tools/read/get-customer-profile.js";
 import { getSchemaTool } from "../copilot/tools/read/get-schema.js";
 import { queryDatabaseTool } from "../copilot/tools/read/query-database.js";
@@ -128,17 +127,6 @@ registerTool(
     redact: ["queryDescription", "summary", "reason"],
   }),
 );
-registerTool({
-  name: "getCourierPerformance",
-  description: getCourierPerformanceTool.description,
-  inputSchema: getCourierPerformanceTool.inputSchema,
-  permission: "read",
-  owner: "logistics",
-  audiences: ["copilot"],
-  needsApproval: false,
-  audit: {},
-  execute: (_ctx, input) => getCourierPerformanceTool.execute(input),
-});
 
 registerTool(
   fromFactory("mutateDatabase", mutateDatabaseTool, {

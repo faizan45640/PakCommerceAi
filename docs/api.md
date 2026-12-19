@@ -277,7 +277,7 @@ cancel-after-confirm are not enabled yet. `POST /api/v1/orders` still returns th
 |---|---|
 | **Ship / return** | Fulfillment transitions and stock restore come later |
 | **Edit draft** | No PATCH; recreate or wait for a later task |
-| **Dashboard** | Orders list/table, detail page, and manual order form (`/dashboard/orders/new`) are real; the overview widgets are still mock data |
+| **Dashboard** | Orders list/table, detail page, manual order form (`/dashboard/orders/new`), and overview widgets are real (overview aggregates paginated `GET /orders`). |
 
 Status, `confirmed_at`, and `cancelled_at` cannot be changed with a raw SQL `UPDATE`
 (including via the copilot) — only `transition_order_status`.
@@ -705,7 +705,6 @@ The chat turn at `POST /api/v1/copilot/chat` (auth required, streams via the Ver
 | `getCustomerProfile` | Compact profile of one customer by `phone` (any format) or `customerId` (exactly one): tags, lifetime spend, order and returned counts, last 5 orders, risk notes. Returns the `customerContext` shape; `{ found: false, message }` for an unknown customer. | Read-only, no approval. Same `getCustomerContext` as `GET /customers/context`; the workspace is the seller's current one, never model-supplied. |
 | `getSchema` | Lists the seller's queryable tables and their real columns/types, so the model can confirm what exists before writing SQL. | Runs a fixed introspection query (never model-authored) through `run_readonly_query`; input capped to the owned tables by an enum. |
 | `queryDatabase` | Executes a single read-only SELECT the model wrote, for questions no structured tool covers. | Runs via the `run_readonly_query` Postgres function (SECURITY INVOKER) in a **read-only transaction**: RLS applies, nothing can be written (not even through a function call), semicolons, mutating keywords, `set_config` and functions that run SQL from a string (`query_to_xml`, `ts_stat`, …) are rejected, bounded to 10s / 200 rows. |
-| `getCourierPerformance` | City delivery metrics. **Demo stub** — returns fixed sample values until courier data exists. | Read-only. |
 | `mutateDatabase` | Universal guarded write-side mutation tool (UPDATE, INSERT, DELETE). Enables modifying any catalogue or inventory attribute. | Strictly requires Human-in-the-Loop (`user-approval`) in the UI before execution. Runs via `run_guarded_mutation` (SECURITY INVOKER) with Postgres RLS; destructive DDL (`DROP`, `ALTER`, `TRUNCATE`) is forbidden, and so are `set_config`, functions that run SQL from a string, `U&` escapes and `transition_order_status`, so it cannot fake the seller's identity or change an order's status. Triggers also refuse any write it makes to `orders`, `order_items`, `order_status_history` or `stock_movements`, and any change to a variant's `quantity_on_hand` / `reserved_quantity`. |
 | `updateProductStock` | Updates quantity on hand for a variant. | Requires Human-in-the-Loop (`user-approval`). Updates `product_variants` directly via caller's authenticated RLS client. |
 | `updateProductPrice` | Updates selling price and compare-at price in PKR. | Requires Human-in-the-Loop (`user-approval`). Updates `product_variants` directly via caller's authenticated RLS client. |
@@ -740,8 +739,8 @@ A decision model returns a typed choice, a score, or a yes/no with a probability
 
 | Slot | Question | What the code would do | Leave alone |
 |---|---|---|---|
-| Before `streamText` in `copilot-router.ts` | Catalogue, analytics SQL, a write, or not answerable yet | Catalogue calls `searchProducts` only. SQL is the only path that receives `queryDatabase` and the schema document. Writes receive the typed update tools. Orders, COD, and couriers are refused until those tables exist. | The written answer |
-| The `tools` object for that request | Which tools this turn may call | Hide `mutateDatabase` when `updateProductStock`, `updateProductPrice`, or `updateProductDetails` can express the change. Hide `getCourierPerformance` until it reads a real table. | RLS and the SQL sandbox |
+| Before `streamText` in `copilot-router.ts` | Catalogue, analytics SQL, a write, or not answerable yet | Catalogue calls `searchProducts` only. SQL is the only path that receives `queryDatabase` and the schema document. Writes receive the typed update tools. Orders and COD are refused until those tables exist; no courier tool is registered. | The written answer |
+| The `tools` object for that request | Which tools this turn may call | Hide `mutateDatabase` when `updateProductStock`, `updateProductPrice`, or `updateProductDetails` can express the change. No courier tool is exposed until a real courier table exists. | RLS and the SQL sandbox |
 | After `queryDatabase` returns an error | Retry once, or stop and tell the seller | One correction step for a bad column name. Stop when the same database error comes back. | The eight-step cap, which stays as the hard budget |
 | The approval card | Routine single-SKU edit, or a broad or destructive change | Both still wait for Approve. The card shows the score. | `toolApproval: "user-approval"`. The decision model must not approve stock or price changes |
 | `getLanguageModel()` in `provider.ts` | Small model, or the model that writes joins | One provider key. The pick is per request. | Provider credentials |

@@ -168,7 +168,7 @@ Rafiq is an intelligent assistant, not an autonomous business manager. Nothing w
 
 **UI:** Sidekick-style empty state (full-body mascot) and a face mark next to assistant messages. Chat history rail with new chat, archive, and delete. Conversations persist as `UIMessage[]` in `copilot_chats`.
 
-Rafiq can search the seller's catalogue, inspect the schema, and run a single read-only SQL query through `run_readonly_query`. Stock, price, product-detail, and generic SQL writes pause for seller approval, then run as that seller so RLS still applies. `getCourierPerformance` is a **demo stub**: it returns the same sample rates for every city. It must not be treated as courier data. Full tool and chat-API notes are in [`api.md`](api.md).
+Rafiq can search the seller's catalogue, inspect the schema, and run a single read-only SQL query through `run_readonly_query`. Stock, price, product-detail, and generic SQL writes pause for seller approval, then run as that seller so RLS still applies. The `getCourierPerformance` demo stub was removed; no courier tool is registered until real courier data exists. Full tool and chat-API notes are in [`api.md`](api.md).
 
 A decision model (Jev, or any classifier that returns a choice, a score, or a yes/no) is **deferred**. It would sit in front of `streamText` to pick the path, hide overlapping write tools, label the approval card, and choose the model for that request. It must not write SQL, write the seller-facing answer, or press Approve. The slots, and which parts of the current loop are already backed by the text-to-SQL literature, are in [`api.md`](api.md#deferred-decision-models). Do not build this until the catalogue loop is the thing being optimized.
 
@@ -186,11 +186,11 @@ The proposal defines a 20-week, 8-phase plan. Current position: **Catalogue, ord
 |---|---|---|---|
 | 1 | 1–2 | Requirements, competitor study, scope | ✅ Done (proposal submitted) |
 | 2 | 3–4 | Architecture, ERD, UI wireframes, API feasibility | 🟡 Partial — design artifacts are in untracked `DesignDocument/` |
-| 3 | 5–7 | Backend setup, database, auth, dashboard base | ✅ Done. Auth, catalogue, orders table/detail/form, customers, conversations, and copilot are wired; remaining dashboard screens still render mock data |
+| 3 | 5–7 | Backend setup, database, auth, dashboard base | ✅ Done. Auth, catalogue, orders (table/detail/form/overview), customers, conversations, copilot, analytics, inventory, approvals, and settings are API-wired; sections without backend data show explicit not-available states |
 | 4 | 8–10 | Shopify/WooCommerce connectors, product/order/inventory sync, selective SKU rules | ❌ Not started |
 | 5 | 11–13 | WhatsApp AI agent, webhooks, conversation memory, draft orders, begin ML training | 🟡 WhatsApp inbox, Meta/Twilio/WAHA/simulator adapters, LangGraph agent, Postgres checkpointer, and AI double-confirm orders are in. Voice notes and ML training have not started |
 | 6 | 14–15 | Seller copilot, RAG pipeline, tool calls, approval system, finalize COD model | 🟡 Rafiq (copilot) UI, persistence, tool calls, write approval, and `ai_tool_calls` audit log are in. RAG and the COD model are not |
-| 7 | 16–17 | COD/risk scoring integration, AI insights, courier selection engine, audit logs | 🟡 `stock_movements` and `ai_tool_calls` audit logs exist. COD/risk scoring, courier selection, and AI insights are not started; logistics UI and `getCourierPerformance` are hardcoded |
+| 7 | 16–17 | COD/risk scoring integration, AI insights, courier selection engine, audit logs | 🟡 `stock_movements` and `ai_tool_calls` audit logs exist. COD/risk scoring, courier selection, and AI insights are not started; logistics shows a not-available state and the copilot courier demo stub was removed |
 | 8 | 18–20 | Testing, bug fixing, final report, presentation, live demo | 🟡 Unit, integration, and ML agent tests exist and run in CI. Final report/demo pending |
 
 ## What exists in code
@@ -200,7 +200,7 @@ The proposal defines a 20-week, 8-phase plan. Current position: **Catalogue, ord
 - Sidebar routes: products, inventory, orders, customers, conversations, approvals, logistics, analytics, copilot, settings (plus public `/privacy`)
 - Older paths redirect: `sales-and-orders` → orders, `inventory-management` → inventory, `ai-insights-and-copilot` → copilot, `ai-sales-agent` → conversations, `account-settings` → settings. `/` and `/dashboard` land on `/dashboard/orders`
 - **Live (API-wired):** Products (+ categories, studio, archive), Orders (table, detail with confirm/cancel + stock warnings, manual order form), Customers (list + 360 profile + notes), Conversations (WhatsApp Web-style inbox, customer panel, AI status strip, order approval card, agent settings), and Rafiq (`/dashboard/copilot`)
-- **Still mock data:** Orders overview widgets, Inventory, Approvals, Logistics & Courier, Analytics, and Settings
+- **No mock data:** Orders overview widgets, Inventory, Approvals, Analytics, and Settings are API-wired (or show explicit not-available empty states where the API has no data yet); Logistics & Courier shows a not-available state
 - Login and register call Supabase Auth (`signInWithPassword` / sign-up). Sign-out is wired in the sidebar
 - `proxy.ts` (Next 16's renamed middleware) refreshes the Supabase SSR session
 - `apps/web/src/architecture.test.ts` fails CI if web source queries Supabase tables, calls `.rpc()`, or touches the service-role key

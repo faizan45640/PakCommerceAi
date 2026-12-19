@@ -9,9 +9,9 @@ export default defineConfig({
     },
   },
   test: {
-    // Node, not jsdom: these are pure-function tests. The dashboard components
-    // render hardcoded mock data, so rendering them would assert that a
-    // constant equals itself.
+    // Node, not jsdom: these are pure-function and API-client contract tests.
+    // Dashboard components need the Next.js runtime and live API, so they are
+    // verified through typecheck and build rather than rendered here.
     environment: "node",
     include: ["src/**/*.test.ts"],
   },

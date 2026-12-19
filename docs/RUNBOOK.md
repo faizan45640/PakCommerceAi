@@ -10,7 +10,7 @@ Written and verified on **Windows 10 + PowerShell**, Node 22.13.0, npm 11.11.0. 
 
 | Service | Workspace | Port | State |
 |---|---|---|---|
-| Seller dashboard | `apps/web` | **3000** | ✅ Runs. Auth, products, orders (table/detail/form), customers, WhatsApp inbox, and Rafiq copilot call the API. Orders overview widgets, inventory, approvals, logistics, analytics, and settings render mock data. |
+| Seller dashboard | `apps/web` | **3000** | ✅ Runs. Auth, products, orders (table/detail/form), customers, WhatsApp inbox, and Rafiq copilot call the API. Orders overview widgets, inventory, approvals, analytics, and settings call the API; logistics & courier shows a not-available empty state. |
 | Backend API | `apps/api` | **4000** | ✅ Runs. Health, products, categories, inventory adjustments/movements, orders, customers, conversations, sales-agent settings, copilot chat, `/api/v1/agent/*` tools, and WhatsApp webhooks (`meta`, `twilio`, `waha`, `simulator`). |
 | Local database | `supabase/` | **54322** | ✅ Runs via Docker. `npx supabase start`. |
 | ML / Sales Agent service | `apps/ml` | **8000** | ✅ Agent runs (`npm run dev:ml`, FastAPI + LangGraph WhatsApp agent). COD risk model, RAG, and courier scoring are not started yet. |
@@ -186,16 +186,16 @@ also exist, and both require a Supabase access token. See [`api.md`](api.md).
 | `/privacy` | 200, public privacy policy page |
 | `/dashboard` | 307 redirect → `/dashboard/orders` |
 | `/dashboard/products` | 200, live API (catalogue + categories) |
-| `/dashboard/orders` | 200, live orders table + mock overview widgets |
+| `/dashboard/orders` | 200, live orders table + live overview widgets |
 | `/dashboard/orders/new` | 200, live manual order form |
 | `/dashboard/customers` | 200, live Customer 360 list and profiles |
 | `/dashboard/conversations` | 200, live WhatsApp inbox, AI status, order approval, and agent settings |
-| `/dashboard/inventory` | 200, mock data |
-| `/dashboard/approvals` | 200, mock data |
-| `/dashboard/analytics` | 200, mock data |
+| `/dashboard/inventory` | 200, live stock levels, sync status, and stock movements |
+| `/dashboard/approvals` | 200, live draft orders, handoff alerts, and approval rules |
+| `/dashboard/analytics` | 200, live sales trend and channel/city revenue (best-selling shows an empty state) |
 | `/dashboard/copilot` | 200, Rafiq live chat (persisted history) when the API is running |
-| `/dashboard/logistics-and-courier` | 200, mock data |
-| `/dashboard/settings` | 200, mock data |
+| `/dashboard/logistics-and-courier` | 200, not-available empty state (no courier backend yet) |
+| `/dashboard/settings` | 200, live stores/account stats/health check + not-available empty states |
 | `/dashboard/sales-and-orders` | 307 redirect → `/dashboard/orders` |
 | `/dashboard/inventory-management` | 307 redirect → `/dashboard/inventory` |
 | `/dashboard/ai-insights-and-copilot` | 307 redirect → `/dashboard/copilot` |
