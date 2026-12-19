@@ -145,6 +145,15 @@ export async function markConversationRead(workspaceId: string, id: string): Pro
   return response.data;
 }
 
+/** Dev/demo only: wipes messages + agent memory and resets thread to `ai_active`. */
+export async function resetConversation(workspaceId: string, id: string): Promise<Conversation> {
+  const response = await apiFetch<ApiDataResponse<Conversation>>(
+    `/api/v1/conversations/${encodeURIComponent(id)}/reset?${new URLSearchParams({ workspaceId }).toString()}`,
+    { method: "POST" },
+  );
+  return response.data;
+}
+
 export type OrderApprovalDecision = "approve" | "reject";
 
 // TODO(shared): replace with @pakcommerce/shared once T-086 lands.
