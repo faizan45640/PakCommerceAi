@@ -1,4 +1,4 @@
-import { verifyShopifyWebhookHmac } from "@pakcommerce/integrations/stores";
+import { parsePriceToMinor, verifyShopifyWebhookHmac } from "@pakcommerce/integrations/stores";
 import express, { Router } from "express";
 
 import { createApiSupabaseAdminClient } from "../lib/supabase.js";
@@ -6,6 +6,49 @@ import { createApiSupabaseAdminClient } from "../lib/supabase.js";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function untyped(client: unknown): any {
   return client;
+}
+
+async function applyVariantStockUpdate(params: {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  admin: any;
+  workspaceId: string;
+  sellerId: string;
+  productId: string;
+  variantId: string;
+  nextQty: number;
+  note: string;
+}): Promise<void> {
+  const safeNext = Math.max(0, Math.round(params.nextQty));
+  const { data: current } = await params.admin
+    .from("product_variants")
+    .select("quantity_on_hand, track_inventory")
+    .eq("id", params.variantId)
+    .eq("workspace_id", params.workspaceId)
+    .maybeSingle();
+
+  if (!current) return;
+  const beforeQty =
+    typeof current.quantity_on_hand === "number" ? current.quantity_on_hand : 0;
+
+  await params.admin
+    .from("product_variants")
+    .update({ quantity_on_hand: safeNext, track_inventory: true })
+    .eq("id", params.variantId)
+    .eq("workspace_id", params.workspaceId);
+
+  if (beforeQty !== safeNext) {
+    await params.admin.from("stock_movements").insert({
+      workspace_id: params.workspaceId,
+      seller_id: params.sellerId,
+      product_id: params.productId,
+      variant_id: params.variantId,
+      reason: "correction",
+      quantity_delta: safeNext - beforeQty,
+      before_quantity_on_hand: beforeQty,
+      after_quantity_on_hand: safeNext,
+      note: params.note,
+    });
+  }
 }
 
 /**
@@ -49,7 +92,10 @@ export function createShopifyWebhookRouter(): Router {
 
       let payload: Record<string, unknown> = {};
       try {
-        payload = rawBody.length > 0 ? (JSON.parse(rawBody.toString("utf8")) as Record<string, unknown>) : {};
+        payload =
+          rawBody.length > 0
+            ? (JSON.parse(rawBody.toString("utf8")) as Record<string, unknown>)
+            : {};
       } catch {
         response.status(400).json({ error: "Malformed JSON webhook payload." });
         return;
@@ -76,19 +122,20 @@ export function createShopifyWebhookRouter(): Router {
         return;
       }
 
-      // Acknowledge quickly and perform lightweight linked-store updates.
       try {
         if (shopDomain) {
+          const nowIso = new Date().toISOString();
           const storeUrl = `https://${shopDomain}`;
           const { data: stores } = await untyped(admin)
             .from("connected_stores")
-            .select("id, workspace_id, order_count")
+            .select("id, workspace_id, seller_id, order_count")
             .eq("provider", "shopify")
             .eq("store_url", storeUrl);
 
           const storeRows = (stores ?? []) as Array<{
             id: string;
             workspace_id: string;
+            seller_id: string;
             order_count: number;
           }>;
 
@@ -98,20 +145,61 @@ export function createShopifyWebhookRouter(): Router {
                 .from("connected_stores")
                 .update({
                   order_count: (store.order_count ?? 0) + 1,
-                  updated_at: new Date().toISOString(),
+                  updated_at: nowIso,
                 })
                 .eq("id", store.id);
+            } else if (
+              topic === "inventory_levels/update" &&
+              payload.inventory_item_id !== undefined &&
+              typeof payload.available === "number"
+            ) {
+              const itemId = String(payload.inventory_item_id);
+              const locationId =
+                payload.location_id !== undefined ? String(payload.location_id) : null;
+
+              const { data: links } = await untyped(admin)
+                .from("product_external_links")
+                .select("product_id, variant_id")
+                .eq("store_id", store.id)
+                .eq("external_inventory_item_id", itemId);
+
+              for (const link of (links ?? []) as Array<{ product_id: string; variant_id: string }>) {
+                await applyVariantStockUpdate({
+                  admin: untyped(admin),
+                  workspaceId: store.workspace_id,
+                  sellerId: store.seller_id,
+                  productId: link.product_id,
+                  variantId: link.variant_id,
+                  nextQty: payload.available,
+                  note: "Live stock update from Shopify",
+                });
+                await untyped(admin)
+                  .from("product_external_links")
+                  .update({
+                    ...(locationId ? { external_location_id: locationId } : {}),
+                    last_synced_at: nowIso,
+                    updated_at: nowIso,
+                  })
+                  .eq("store_id", store.id)
+                  .eq("variant_id", link.variant_id);
+              }
             } else if (topic === "products/update" && payload.id !== undefined) {
               const extProductId = String(payload.id);
-              const { data: link } = await untyped(admin)
+              const { data: links } = await untyped(admin)
                 .from("product_external_links")
-                .select("product_id")
+                .select("product_id, variant_id, external_variant_id")
                 .eq("store_id", store.id)
-                .eq("external_product_id", extProductId)
-                .limit(1)
-                .maybeSingle();
+                .eq("external_product_id", extProductId);
 
-              if (link?.product_id && typeof payload.title === "string") {
+              const linkList = (links ?? []) as Array<{
+                product_id: string;
+                variant_id: string;
+                external_variant_id: string;
+              }>;
+              if (linkList.length === 0) continue;
+
+              const productId = linkList[0]!.product_id;
+              if (typeof payload.title === "string") {
                 const rawStatus = String(payload.status ?? "").toLowerCase();
                 const status =
                   rawStatus === "active"
@@ -122,8 +210,59 @@ export function createShopifyWebhookRouter(): Router {
                 await untyped(admin)
                   .from("products")
                   .update({ title: payload.title, status })
-                  .eq("id", link.product_id)
+                  .eq("id", productId)
                   .eq("workspace_id", store.workspace_id);
+              }
+
+              const variants = Array.isArray(payload.variants)
+                ? (payload.variants as Array<Record<string, unknown>>)
+                : [];
+              const linkByExtVariant = new Map(
+                linkList.map((l) => [l.external_variant_id, l.variant_id]),
+              );
+
+              for (const v of variants) {
+                if (v.id === undefined) continue;
+                const variantId = linkByExtVariant.get(String(v.id));
+                if (!variantId) continue;
+
+                const updatePatch: Record<string, unknown> = {};
+                if (typeof v.title === "string" && v.title.trim()) updatePatch.title = v.title.trim();
+                if (v.sku !== undefined) updatePatch.sku = typeof v.sku === "string" ? v.sku.trim() || null : null;
+                if (v.price !== undefined) {
+                  updatePatch.price_amount_minor = parsePriceToMinor(String(v.price));
+                }
+                if (Object.keys(updatePatch).length > 0) {
+                  await untyped(admin)
+                    .from("product_variants")
+                    .update(updatePatch)
+                    .eq("id", variantId)
+                    .eq("workspace_id", store.workspace_id);
+                }
+
+                if (v.inventory_management === "shopify" && typeof v.inventory_quantity === "number") {
+                  await applyVariantStockUpdate({
+                    admin: untyped(admin),
+                    workspaceId: store.workspace_id,
+                    sellerId: store.seller_id,
+                    productId,
+                    variantId,
+                    nextQty: v.inventory_quantity,
+                    note: "Product updated on Shopify",
+                  });
+                }
+
+                await untyped(admin)
+                  .from("product_external_links")
+                  .update({
+                    ...(v.inventory_item_id != null
+                      ? { external_inventory_item_id: String(v.inventory_item_id) }
+                      : {}),
+                    last_synced_at: nowIso,
+                    updated_at: nowIso,
+                  })
+                  .eq("store_id", store.id)
+                  .eq("variant_id", variantId);
               }
             }
           }

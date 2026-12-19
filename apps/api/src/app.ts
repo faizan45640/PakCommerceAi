@@ -12,6 +12,7 @@ import { orderRouter } from "./orders/order-router.js";
 import { productRouter } from "./products/product-router.js";
 import { salesAgentRouter } from "./sales-agent/settings-router.js";
 import { createShopifyWebhookRouter } from "./stores/shopify-webhook-router.js";
+import { createWooCommerceWebhookRouter } from "./stores/woocommerce-webhook-router.js";
 import {
   shopifyOAuthCallbackRouter,
   storeRouter,
@@ -55,6 +56,7 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
   app.use("/api/v1/webhooks/twilio", createTwilioWebhookRouter());
   app.use("/api/v1/webhooks/waha", createWahaWebhookRouter());
   app.use("/api/v1/webhooks/shopify", createShopifyWebhookRouter());
+  app.use("/api/v1/webhooks/woocommerce", createWooCommerceWebhookRouter());
 
   // Public OAuth callbacks (verified by HMAC / single-use DB state nonce).
   // `/api/v1/stores/{shopify,woocommerce}/install` fall through to the protected `storeRouter` below.

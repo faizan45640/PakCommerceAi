@@ -22,7 +22,7 @@ import type { SellerContext } from "../middleware/seller-context.js";
 import { createProduct } from "../products/product-service.js";
 
 const STORE_PUBLIC_COLUMNS =
-  "id, workspace_id, provider, name, store_url, status, credential_hint, product_count, order_count, last_synced_at, last_sync_error, created_at, updated_at";
+  "id, workspace_id, provider, name, store_url, status, credential_hint, product_count, variant_count, order_count, last_synced_at, last_sync_error, created_at, updated_at";
 
 const SYNC_LOG_COLUMNS =
   "id, store_id, workspace_id, provider, status, fetched_count, created_count, updated_count, skipped_count, error_summary, started_at, finished_at";
@@ -36,6 +36,7 @@ interface StoreRow {
   status: StoreSummary["status"];
   credential_hint: string | null;
   product_count: number;
+  variant_count: number;
   order_count: number;
   last_synced_at: string | null;
   last_sync_error: string | null;
@@ -68,6 +69,7 @@ function mapStore(row: StoreRow): StoreSummary {
     status: row.status,
     credentialHint: row.credential_hint,
     productCount: row.product_count,
+    variantCount: row.variant_count ?? 0,
     orderCount: row.order_count,
     lastSyncedAt: row.last_synced_at,
     lastSyncError: row.last_sync_error,
@@ -301,12 +303,84 @@ function buildImportErrorSummary(errors: string[]): string | null {
   return errors.slice(0, 5).join(" | ").slice(0, 1000);
 }
 
+async function recordSyncStockMovement(params: {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  db: any;
+  workspaceId: string;
+  sellerId: string;
+  productId: string;
+  variantId: string;
+  beforeQty: number;
+  afterQty: number;
+  provider: StoreProvider;
+}): Promise<void> {
+  if (params.beforeQty === params.afterQty) return;
+  const label =
+    params.provider === "shopify"
+      ? "Shopify"
+      : params.provider === "woocommerce"
+        ? "WooCommerce"
+        : "Demo Store";
+  await params.db.from("stock_movements").insert({
+    workspace_id: params.workspaceId,
+    seller_id: params.sellerId,
+    product_id: params.productId,
+    variant_id: params.variantId,
+    reason: "correction",
+    quantity_delta: params.afterQty - params.beforeQty,
+    before_quantity_on_hand: params.beforeQty,
+    after_quantity_on_hand: params.afterQty,
+    note: `Stock synced from ${label}`,
+  });
+}
+
+async function upsertPrimaryProductImage(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  db: any,
+  store: StoreRow,
+  sellerId: string,
+  productId: string,
+  product: NormalizedExternalProduct,
+): Promise<void> {
+  if (!product.imageUrl) return;
+  const { data: existingImages } = await db
+    .from("product_images")
+    .select("id, url, is_primary")
+    .eq("product_id", productId)
+    .eq("workspace_id", store.workspace_id);
+
+  const images = (existingImages ?? []) as Array<{ id: string; url: string; is_primary: boolean }>;
+  if (images.some((img) => img.url === product.imageUrl)) return;
+
+  const primary = images.find((img) => img.is_primary);
+  if (primary) {
+    await db
+      .from("product_images")
+      .update({ url: product.imageUrl, alt_text: product.title.slice(0, 160) })
+      .eq("id", primary.id);
+    return;
+  }
+
+  await db.from("product_images").insert({
+    product_id: productId,
+    workspace_id: store.workspace_id,
+    seller_id: sellerId,
+    url: product.imageUrl,
+    alt_text: product.title.slice(0, 160),
+    position: 0,
+    is_primary: true,
+    source_provider: store.provider,
+    source_external_id: product.externalId,
+  });
+}
+
 async function upsertExternalProduct(
   auth: SellerContext,
   store: StoreRow,
   product: NormalizedExternalProduct,
 ): Promise<"created" | "updated" | "skipped"> {
   if (product.variants.length === 0) return "skipped";
+  const nowIso = new Date().toISOString();
 
   const { data: existingLinks } = await untyped(auth.db)
     .from("product_external_links")
@@ -332,6 +406,67 @@ async function upsertExternalProduct(
       })
       .eq("id", productId)
       .eq("workspace_id", store.workspace_id);
+
+    const linkByExtVariant = new Map(linkList.map((l) => [l.external_variant_id, l.variant_id]));
+    const linkedVariantIds = linkList.map((l) => l.variant_id);
+
+    const { data: currentVariants } = await untyped(auth.db)
+      .from("product_variants")
+      .select("id, quantity_on_hand")
+      .in("id", linkedVariantIds);
+    const qtyById = new Map<string, number | null>(
+      ((currentVariants ?? []) as Array<{ id: string; quantity_on_hand: number | null }>).map((v) => [
+        v.id,
+        v.quantity_on_hand,
+      ]),
+    );
+
+    for (const ext of product.variants) {
+      const variantId = linkByExtVariant.get(ext.externalId);
+      if (!variantId) continue;
+
+      const nextQty = ext.trackInventory ? Math.max(0, ext.quantityOnHand ?? 0) : null;
+      const beforeQty = qtyById.get(variantId) ?? null;
+
+      await untyped(auth.db)
+        .from("product_variants")
+        .update({
+          title: ext.title,
+          sku: ext.sku,
+          price_amount_minor: ext.priceAmountMinor,
+          compare_at_amount_minor: ext.compareAtAmountMinor,
+          track_inventory: ext.trackInventory,
+          quantity_on_hand: nextQty,
+        })
+        .eq("id", variantId)
+        .eq("workspace_id", store.workspace_id);
+
+      if (ext.trackInventory && nextQty !== null && beforeQty !== null && beforeQty !== nextQty) {
+        await recordSyncStockMovement({
+          db: untyped(auth.db),
+          workspaceId: store.workspace_id,
+          sellerId: auth.sellerId,
+          productId,
+          variantId,
+          beforeQty,
+          afterQty: nextQty,
+          provider: store.provider,
+        });
+      }
+
+      await untyped(auth.db)
+        .from("product_external_links")
+        .update({
+          external_inventory_item_id: ext.inventoryItemId ?? null,
+          last_synced_at: nowIso,
+          updated_at: nowIso,
+        })
+        .eq("store_id", store.id)
+        .eq("external_product_id", product.externalId)
+        .eq("external_variant_id", ext.externalId);
+    }
+
+    await upsertPrimaryProductImage(untyped(auth.db), store, auth.sellerId, productId, product);
     return "updated";
   }
 
@@ -383,8 +518,10 @@ async function upsertExternalProduct(
         seller_id: auth.sellerId,
         external_product_id: product.externalId,
         external_variant_id: ext.externalId,
+        external_inventory_item_id: ext.inventoryItemId ?? null,
         product_id: created.id,
         variant_id: variant.id,
+        last_synced_at: nowIso,
       };
     })
     .filter(Boolean);
@@ -493,16 +630,20 @@ export async function syncStoreProducts(
     .single();
   if (finLogErr) throw new Error(finLogErr.message, { cause: finLogErr });
 
-  const { count: linkedCount } = await untyped(auth.db)
+  const { data: linkRows } = await untyped(auth.db)
     .from("product_external_links")
-    .select("product_id", { count: "exact", head: true })
+    .select("product_id, variant_id")
     .eq("store_id", store.id);
+  const allLinks = (linkRows ?? []) as Array<{ product_id: string; variant_id: string }>;
+  const distinctProducts = new Set(allLinks.map((row) => row.product_id)).size;
+  const totalVariants = allLinks.length;
 
   const { data: updatedStore, error: storeErr } = await untyped(auth.db)
     .from("connected_stores")
     .update({
       status: status === "failed" ? "error" : "connected",
-      product_count: typeof linkedCount === "number" ? linkedCount : createdCount + updatedCount,
+      product_count: distinctProducts,
+      variant_count: totalVariants,
       last_synced_at: finishedAt,
       last_sync_error: errorSummary,
       updated_at: finishedAt,
