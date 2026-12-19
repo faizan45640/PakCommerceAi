@@ -19,6 +19,7 @@ from langchain_core.tools import StructuredTool, ToolException
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 
+from app.decisions import decide_confirmation, is_confident_cancel, is_confident_yes
 from app.intents import classify
 from app.orders import (
     find_values,
@@ -88,6 +89,7 @@ class AgentState(TypedDict, total=False):
     # for the next turn: summary_in is what the previous turn left, summary is rebuilt each turn.
     summary: dict[str, Any] | None
     summary_in: dict[str, Any] | None
+    confirmed_yes: bool
     asked: Annotated[list[str], _union_capped]
 
 
@@ -294,11 +296,28 @@ def build_graph(
         intent = result.intent
         # A bare yes/no with a draft pending is never ambiguous: do not rely on the LLM.
         draft = bool(pending and pending.get("status") == "draft")
+        confirmed_yes = False
         if (draft or state.get("summary_in")) and intent != "handoff":
             if is_bare_yes(state["body"]):
                 intent = "order_confirm"
+                confirmed_yes = True
             elif is_bare_no(state["body"]) and draft:
                 intent = "order_cancel"
+            else:
+                last_assistant = next(
+                    (t["content"] for t in reversed(_turns(state)) if t.get("role") == "assistant"),
+                    "",
+                )
+                decision = await decide_confirmation(
+                    state["body"],
+                    last_assistant_message=last_assistant,
+                    stage="draft" if draft else "summary",
+                )
+                if is_confident_yes(decision):
+                    intent = "order_confirm"
+                    confirmed_yes = True
+                elif is_confident_cancel(decision) and draft:
+                    intent = "order_cancel"
         return {
             "intent": intent,
             "confidence": result.confidence,
@@ -307,6 +326,7 @@ def build_graph(
             "handoff_required": False,
             "handoff_reason": None,
             "tool_calls": [],
+            "confirmed_yes": confirmed_yes,
         }
 
     def route(state: AgentState) -> Literal["handoff", "policy", "respond", "finalize"]:
@@ -441,6 +461,7 @@ def build_graph(
                             pending_known=pending_known,
                             pending=pending,
                             summary=summary_in,
+                            confirmed_yes=bool(state.get("confirmed_yes")),
                         )
                         if not blocked and summary_in:
                             # Create exactly what the buyer said yes to, not what the model says.
@@ -457,6 +478,7 @@ def build_graph(
                             pending=pending,
                             intent=intent,
                             body=state["body"],
+                            confirmed_yes=bool(state.get("confirmed_yes")),
                         )
                     try:
                         if blocked:
