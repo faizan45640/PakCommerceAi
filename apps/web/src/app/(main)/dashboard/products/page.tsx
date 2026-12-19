@@ -99,6 +99,7 @@ export default function ProductsPage() {
             statuses,
             inventoryStates,
             sort: sortBy,
+            limit: 100,
           }),
           fetchProductStoreLinks(wsId).catch(() => ({})),
         ]);
