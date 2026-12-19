@@ -67,6 +67,7 @@ type AgentResponse = z.infer<typeof agentResponseSchema>;
 const HANDOFF_TEXT: Record<string, string> = {
   agent_error: "AI hit an error",
   buyer_needs_human: "Buyer asked for a person",
+  buyer_frustrated: "Buyer sounds upset — needs your help",
   needs_human: "Agent asked for a seller",
   policy_unavailable: "Store policy is not set up",
   policy_not_covered: "Question not covered by store policy",

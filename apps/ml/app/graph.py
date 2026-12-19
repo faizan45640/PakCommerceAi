@@ -327,12 +327,14 @@ def build_graph(
             stage=stage,
         )
         confirmed_yes = False
+        handoff_reason: str | None = None
         if decision is not None:
             intent = decision.intent
             confidence = decision.intent_confidence
             language = decision.language
             if decision.frustrated_prob >= FRUSTRATION_THRESHOLD:
                 intent = "handoff"
+                handoff_reason = "buyer_frustrated"
             elif stage is not None and intent != "handoff":
                 if is_bare_yes(state["body"]) or is_confident_yes(decision.confirmation):
                     intent = "order_confirm"
@@ -359,7 +361,7 @@ def build_graph(
             "language": language,
             "reply": None,
             "handoff_required": False,
-            "handoff_reason": None,
+            "handoff_reason": handoff_reason,
             "tool_calls": [],
             "confirmed_yes": confirmed_yes,
         }
@@ -377,7 +379,11 @@ def build_graph(
         return "respond"
 
     def handoff_node(state: AgentState) -> dict[str, Any]:
-        return {"reply": None, "handoff_required": True, "handoff_reason": "buyer_needs_human"}
+        return {
+            "reply": None,
+            "handoff_required": True,
+            "handoff_reason": state.get("handoff_reason") or "buyer_needs_human",
+        }
 
     async def policy_node(state: AgentState) -> dict[str, Any]:
         policy = (state.get("policy_text") or "").strip()
