@@ -1,0 +1,120 @@
+import { z } from "zod";
+
+export const storeProviderValues = ["shopify", "woocommerce", "mock"] as const;
+export const storeProviderSchema = z.enum(storeProviderValues);
+export type StoreProvider = z.infer<typeof storeProviderSchema>;
+
+export const storeStatusValues = ["connected", "error", "disconnected"] as const;
+export const storeStatusSchema = z.enum(storeStatusValues);
+export type StoreStatus = z.infer<typeof storeStatusSchema>;
+
+export const syncRunStatusValues = ["running", "succeeded", "partial", "failed"] as const;
+export const syncRunStatusSchema = z.enum(syncRunStatusValues);
+export type SyncRunStatus = z.infer<typeof syncRunStatusSchema>;
+
+const httpsUrlSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(300)
+  .transform((value) => {
+    const withScheme = /^https?:\/\//i.test(value) ? value : `https://${value}`;
+    return withScheme.replace(/\/+$/, "");
+  })
+  .refine(
+    (value) => {
+      try {
+        const parsed = new URL(value);
+        return parsed.protocol === "https:";
+      } catch {
+        return false;
+      }
+    },
+    { message: "Store URL must be a valid HTTPS address." },
+  );
+
+export const shopifyCredentialsSchema = z.object({
+  accessToken: z.string().trim().min(8, "Access token is required.").max(300),
+  apiVersion: z
+    .string()
+    .trim()
+    .regex(/^\d{4}-\d{2}$/, "API version must look like 2025-01.")
+    .default("2025-01"),
+});
+export type ShopifyCredentials = z.infer<typeof shopifyCredentialsSchema>;
+
+export const woocommerceCredentialsSchema = z.object({
+  consumerKey: z.string().trim().min(6, "Consumer key is required.").max(300),
+  consumerSecret: z.string().trim().min(6, "Consumer secret is required.").max(300),
+});
+export type WooCommerceCredentials = z.infer<typeof woocommerceCredentialsSchema>;
+
+export const mockCredentialsSchema = z.object({
+  fixture: z.enum(["pakistani_apparel"]).default("pakistani_apparel"),
+});
+export type MockCredentials = z.infer<typeof mockCredentialsSchema>;
+
+export const connectStoreInputSchema = z.discriminatedUnion("provider", [
+  z.object({
+    workspaceId: z.uuid(),
+    provider: z.literal("shopify"),
+    name: z.string().trim().min(1).max(120).optional(),
+    storeUrl: httpsUrlSchema,
+    credentials: shopifyCredentialsSchema,
+  }),
+  z.object({
+    workspaceId: z.uuid(),
+    provider: z.literal("woocommerce"),
+    name: z.string().trim().min(1).max(120).optional(),
+    storeUrl: httpsUrlSchema,
+    credentials: woocommerceCredentialsSchema,
+  }),
+  z.object({
+    workspaceId: z.uuid(),
+    provider: z.literal("mock"),
+    name: z.string().trim().min(1).max(120).optional(),
+    storeUrl: httpsUrlSchema.default("https://demo.pakcommerce.local"),
+    credentials: mockCredentialsSchema.default({ fixture: "pakistani_apparel" }),
+  }),
+]);
+export type ConnectStoreInput = z.infer<typeof connectStoreInputSchema>;
+
+/** Safe read DTO — NEVER contains raw access tokens or secrets. */
+export const storeSummarySchema = z.object({
+  id: z.uuid(),
+  workspaceId: z.uuid(),
+  provider: storeProviderSchema,
+  name: z.string(),
+  storeUrl: z.string(),
+  status: storeStatusSchema,
+  credentialHint: z.string().nullable(),
+  productCount: z.number().int().min(0),
+  orderCount: z.number().int().min(0),
+  lastSyncedAt: z.string().nullable(),
+  lastSyncError: z.string().nullable(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type StoreSummary = z.infer<typeof storeSummarySchema>;
+
+export const syncLogSchema = z.object({
+  id: z.uuid(),
+  storeId: z.uuid(),
+  workspaceId: z.uuid(),
+  provider: storeProviderSchema,
+  status: syncRunStatusSchema,
+  fetchedCount: z.number().int().min(0),
+  createdCount: z.number().int().min(0),
+  updatedCount: z.number().int().min(0),
+  skippedCount: z.number().int().min(0),
+  errorSummary: z.string().nullable(),
+  startedAt: z.string(),
+  finishedAt: z.string().nullable(),
+});
+export type SyncLog = z.infer<typeof syncLogSchema>;
+
+export const storeImportSummarySchema = z.object({
+  store: storeSummarySchema,
+  log: syncLogSchema,
+});
+export type StoreImportSummary = z.infer<typeof storeImportSummarySchema>;
