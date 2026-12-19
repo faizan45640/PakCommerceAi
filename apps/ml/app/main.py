@@ -52,6 +52,11 @@ class RespondRequest(BaseModel):
     conversationState: str  # noqa: N815
 
 
+class ResetRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    conversationId: str = Field(min_length=1, max_length=200)  # noqa: N815
+
+
 class Handoff(BaseModel):
     required: bool
     reason: str | None = None
@@ -87,6 +92,7 @@ def create_app(
         if client is None and api_url and token:
             client = ToolsClient(api_url, token)
         async with open_checkpointer() as saver:
+            app.state.checkpointer = saver
             app.state.graph = build_graph(model or get_chat_model(), client, saver)
             yield
 
@@ -95,6 +101,27 @@ def create_app(
     @app.get("/health")
     async def health() -> dict[str, str]:
         return {"status": "ok"}
+
+    @app.post("/agent/reset")
+    async def reset(
+        body: ResetRequest,
+        request: Request,
+        x_agent_token: str | None = Header(default=None),
+        authorization: str | None = Header(default=None),
+    ) -> dict[str, bool]:
+        expected = os.environ.get("AGENT_SERVICE_TOKEN", "")
+        if not expected:
+            raise HTTPException(503, "AGENT_SERVICE_TOKEN is not configured")
+        supplied = x_agent_token or ""
+        if not supplied and authorization and authorization.lower().startswith("bearer "):
+            supplied = authorization[7:].strip()
+        if not hmac.compare_digest(supplied.encode(), expected.encode()):
+            raise HTTPException(401, "Unauthorized")
+        saver = getattr(request.app.state, "checkpointer", None)
+        if saver is not None and hasattr(saver, "adelete_thread"):
+            await saver.adelete_thread(body.conversationId)
+        log.info("agent thread reset conversation=%s", body.conversationId)
+        return {"ok": True}
 
     @app.post("/agent/respond", response_model=RespondResponse)
     async def respond(

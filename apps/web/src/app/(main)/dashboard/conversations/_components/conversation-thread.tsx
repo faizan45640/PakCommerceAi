@@ -12,9 +12,11 @@ import {
   MoreHorizontal,
   PanelRight,
   Paperclip,
+  RotateCcw,
   Send,
 } from "lucide-react";
 import type { Conversation, ConversationState, Message } from "@pakcommerce/shared/conversations";
+import { toast } from "sonner";
 
 import { StatusBadge } from "@/components/dashboard/status-badge";
 import { Button } from "@/components/ui/button";
@@ -22,6 +24,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { ApiRequestError } from "@/lib/api/api-client";
@@ -30,6 +33,7 @@ import {
   fetchConversationById,
   fetchMessages,
   markConversationRead,
+  resetConversation,
   sendConversationMessage,
 } from "@/lib/api/conversations";
 import { fetchCurrentWorkspace } from "@/lib/api/products";
@@ -90,6 +94,7 @@ export function ConversationThread({
   const [notFound, setNotFound] = React.useState(false);
   const [reloadKey, setReloadKey] = React.useState(0);
   const [pendingState, setPendingState] = React.useState<ConversationState | null>(null);
+  const [isResetting, setIsResetting] = React.useState(false);
   const [stateError, setStateError] = React.useState<string | null>(null);
   const [draft, setDraft] = React.useState("");
   const [isSending, setIsSending] = React.useState(false);
@@ -187,6 +192,25 @@ export function ConversationThread({
       setStateError(err instanceof Error ? err.message : "Could not change the conversation state.");
     } finally {
       setPendingState(null);
+    }
+  }
+
+  async function resetThread() {
+    if (!conversationId || !workspaceId || isResetting) return;
+    setIsResetting(true);
+    setStateError(null);
+    try {
+      const fresh = await resetConversation(workspaceId, conversationId);
+      setConversation(fresh);
+      setMessages([]);
+      setOlderCursor(null);
+      setDraft("");
+      onUpdatedRef.current?.(fresh);
+      toast.success("Chat & agent memory reset for testing");
+    } catch (err: unknown) {
+      toast.error(err instanceof ApiRequestError ? err.message : "Reset is disabled in this environment.");
+    } finally {
+      setIsResetting(false);
     }
   }
 
@@ -350,26 +374,33 @@ export function ConversationThread({
             </Button>
           ) : null}
 
-          {secondaryActions.length > 0 ? (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon" className="size-7 text-muted-foreground" aria-label="More actions">
-                  <MoreHorizontal className="size-4" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                {secondaryActions.map((action) => (
-                  <DropdownMenuItem
-                    key={action.to}
-                    disabled={pendingState !== null}
-                    onClick={() => void changeState(action.to)}
-                  >
-                    {action.label}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          ) : null}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="icon" className="size-7 text-muted-foreground" aria-label="More actions">
+                <MoreHorizontal className="size-4" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {secondaryActions.map((action) => (
+                <DropdownMenuItem
+                  key={action.to}
+                  disabled={pendingState !== null || isResetting}
+                  onClick={() => void changeState(action.to)}
+                >
+                  {action.label}
+                </DropdownMenuItem>
+              ))}
+              {secondaryActions.length > 0 ? <DropdownMenuSeparator /> : null}
+              <DropdownMenuItem
+                disabled={isResetting}
+                className="text-destructive focus:text-destructive"
+                onClick={() => void resetThread()}
+              >
+                <RotateCcw className="mr-2 size-3.5" />
+                {isResetting ? "Resetting…" : "Reset chat (dev)"}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
 
           {onToggleInspector ? (
             <Button

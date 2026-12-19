@@ -21,6 +21,7 @@ import {
 } from "./conversation-service.js";
 import { getAiActivity } from "./ai-activity.js";
 import { decideOrderApproval } from "./order-approval.js";
+import { createApiSupabaseAdminClient } from "../lib/supabase.js";
 import { getActiveWhatsApp } from "../whatsapp/factory.js";
 import { isMockInboundEnabled, ingestMockInbound, mockInboundBodySchema } from "./mock-inbound.js";
 
@@ -158,6 +159,57 @@ conversationRouter.post("/:id/read", async (request, response, next) => {
     const { workspaceId } = parseOrThrow(workspaceQuerySchema, request.query, "conversation query");
 
     response.json({ data: await markConversationRead(auth, workspaceId, id) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/**
+ * Dev/demo only: wipes a conversation's messages and LangGraph checkpoint memory
+ * and returns the thread to `ai_active`, leaving confirmed orders untouched.
+ * Gated by the same `ENABLE_MOCK_INBOUND` flag as mock-inbound (404 in prod unless opted in).
+ */
+conversationRouter.post("/:id/reset", async (request, response, next) => {
+  try {
+    if (!isMockInboundEnabled()) throw new NotFoundError("Unknown API endpoint.");
+
+    const auth = sellerContext(request);
+    const id = parseOrThrow(idSchema, request.params.id, "conversation id");
+    const { workspaceId } = parseOrThrow(workspaceQuerySchema, request.query, "conversation query");
+
+    // Prove ownership via RLS before touching admin client.
+    await getConversation(auth, workspaceId, id);
+
+    const admin = createApiSupabaseAdminClient();
+    const { error: msgErr } = await admin.from("messages").delete().eq("conversation_id", id);
+    if (msgErr) throw new Error(msgErr.message, { cause: msgErr });
+
+    const { error: convErr } = await admin
+      .from("conversations")
+      .update({
+        state: "ai_active",
+        handoff_reason: null,
+        unread_count: 0,
+        last_message_preview: null,
+        last_message_sender: null,
+        last_message_at: null,
+      })
+      .eq("id", id)
+      .eq("workspace_id", workspaceId);
+    if (convErr) throw new Error(convErr.message, { cause: convErr });
+
+    const mlUrl = process.env.ML_URL?.trim();
+    const token = process.env.AGENT_SERVICE_TOKEN?.trim();
+    if (mlUrl && token) {
+      await fetch(`${mlUrl.replace(/\/+$/, "")}/agent/reset`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ conversationId: id }),
+        signal: AbortSignal.timeout(10_000),
+      }).catch(() => undefined);
+    }
+
+    response.json({ data: await getConversation(auth, workspaceId, id) });
   } catch (error) {
     next(error);
   }
