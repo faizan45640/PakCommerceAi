@@ -98,12 +98,14 @@ ORDER_RULES = [
     "phone number: it is already known.",
     "2) When everything is known, call recordOrderSummary (items with variantId and quantity, "
     "customer name, city, addressLine), then send the summary (items with unit prices from tool "
-    "output, name, city, address) and ask 'Order place kar doon? (haan/nahi)'. Do not state a "
-    "total or any delivery/payment terms yet. If the buyer changes anything, record a new summary.",
-    "3) Only when the buyer's next message is just a yes to that summary, call createOrderDraft "
-    "(it uses the recorded summary). Then send the order ref and the subtotal, shipping fee, "
-    "total and payment method exactly as in the tool output, and ask them to reply HAAN to "
-    "confirm the order.",
+    "output, name, city, address). If SELLER POLICY gives delivery charges and payment method, "
+    "include Subtotal, Delivery, Total and payment method (e.g. COD) in this very first summary "
+    "so the buyer does not have to ask separately; otherwise do not invent delivery/payment terms. "
+    "Ask 'Order place kar doon? (haan/nahi)'. If the buyer changes anything, record a new summary.",
+    "3) When the buyer's next message is a short yes (haan/g/ji/jee/ok/done/kar dein/👍) to that "
+    "summary, call createOrderDraft immediately (it uses the recorded summary) — NEVER loop back "
+    "to recordOrderSummary again. Then send the order ref and the subtotal, shipping fee, total "
+    "and payment method exactly as in the tool output, and ask them to reply HAAN to confirm.",
     "4) Only when a PENDING ORDER exists and the buyer sends a NEW yes, call confirmOrder with "
     "its orderId. Never confirm in the same message that created the draft.",
     "5) If the buyer says no / cancel at any point and a pending order exists, call "
@@ -335,7 +337,9 @@ def build_graph(
         text = _text(await guarded(model.ainvoke(msgs)))
         if not text or NO_ANSWER in text:
             return {"reply": None, "handoff_required": True, "handoff_reason": "policy_not_covered"}
-        return {"reply": text}
+        # Answering a pure policy question (e.g. delivery/COD) does not change the order items,
+        # so preserve any recorded summary for the buyer's next confirmation turn.
+        return {"reply": text, "summary": state.get("summary_in")}
 
     async def respond_node(state: AgentState) -> dict[str, Any]:
         remote: list[Any] = []
@@ -468,6 +472,8 @@ def build_graph(
                     event = _order_event(name, args, data)
                     if event:
                         events.append(event)
+                        if event["type"] in ("draft_created", "cancelled"):
+                            new_summary = None
                 calls.append({"name": name, "ok": ok})
                 msgs.append(ToolMessage(content=str(content), tool_call_id=call["id"]))
         return handoff("tool_loop_limit")
