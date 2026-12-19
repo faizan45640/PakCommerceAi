@@ -4,7 +4,6 @@ import * as React from "react";
 import Link from "next/link";
 import type { Conversation } from "@pakcommerce/shared/conversations";
 
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { fetchOrders, type OrderListItemWithAi } from "@/lib/api/orders";
 import { fetchCurrentWorkspace } from "@/lib/api/products";
 import { formatPkr } from "@/lib/currency";
@@ -15,7 +14,7 @@ import { ordersRefreshKey } from "./conversation-orders-model";
 
 type Loaded = { key: string; orders: OrderListItemWithAi[] } | { key: string; error: true };
 
-/** "Orders from this chat", shown beside the thread. Reloads when the thread or its state changes. */
+/** Clean borderless inspector section for orders created from this chat. */
 export function ConversationOrders({
   conversationId,
   updatedConversation,
@@ -43,43 +42,40 @@ export function ConversationOrders({
     return () => {
       ignore = true;
     };
-    // `key` carries every refresh trigger.
   }, [conversationId, key]);
 
   if (!conversationId) return null;
 
-  // Keep showing the previous list while a quiet refresh runs for the same chat.
   const current = loaded && loaded.key.startsWith(`${conversationId}|`) ? loaded : null;
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Orders from this chat</CardTitle>
-      </CardHeader>
-      <CardContent>
-        {!current ? (
-          <p className="text-muted-foreground text-sm">Loading orders…</p>
-        ) : "error" in current ? (
-          <p className="text-destructive text-sm">Could not load orders.</p>
-        ) : current.orders.length === 0 ? (
-          <p className="text-muted-foreground text-sm">No orders from this chat yet.</p>
-        ) : (
-          <ul className="flex flex-col gap-2">
-            {current.orders.map((order) => (
-              <li key={order.id} className="flex flex-col gap-1 text-sm">
-                <div className="flex items-center justify-between gap-2">
-                  <Link href={`/dashboard/orders/${order.id}`} className="font-medium hover:underline">
-                    {shortOrderId(order.id)}
-                  </Link>
-                  <OrderStatusBadge status={order.status} />
-                  <span className="text-muted-foreground">{formatPkr(order.total.amountMinor)}</span>
-                </div>
+    <section className="flex flex-col gap-3 p-4">
+      <h2 className="font-medium text-muted-foreground text-[11px] uppercase tracking-wider">Orders from this chat</h2>
+
+      {!current ? (
+        <div className="h-10 animate-pulse rounded-lg bg-muted/60" />
+      ) : "error" in current ? (
+        <p className="text-destructive text-xs">Could not load orders.</p>
+      ) : current.orders.length === 0 ? (
+        <p className="text-muted-foreground text-xs">No orders from this chat yet.</p>
+      ) : (
+        <ul className="flex flex-col gap-2">
+          {current.orders.map((order) => (
+            <li key={order.id} className="flex flex-col gap-1.5 rounded-lg border bg-card p-2.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <Link href={`/dashboard/orders/${order.id}`} className="font-semibold hover:underline">
+                  {shortOrderId(order.id)}
+                </Link>
+                <OrderStatusBadge status={order.status} />
+              </div>
+              <div className="flex items-center justify-between gap-2">
                 <OrderCreatedViaBadge createdVia={order.createdVia} />
-              </li>
-            ))}
-          </ul>
-        )}
-      </CardContent>
-    </Card>
+                <span className="font-medium">{formatPkr(order.total.amountMinor)}</span>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
