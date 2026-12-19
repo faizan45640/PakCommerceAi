@@ -29,6 +29,7 @@ import {
   fetchStores,
   fetchSyncLogs,
   startShopifyOAuth,
+  startWooCommerceOAuth,
   syncStoreProducts,
   testStoreConnection,
 } from "@/lib/api/stores";
@@ -77,6 +78,7 @@ export function ConnectedStores() {
   const [storeUrl, setStoreUrl] = React.useState("");
   const [accessToken, setAccessToken] = React.useState("");
   const [shopifyManual, setShopifyManual] = React.useState(false);
+  const [wooManual, setWooManual] = React.useState(false);
   const [consumerKey, setConsumerKey] = React.useState("");
   const [consumerSecret, setConsumerSecret] = React.useState("");
   const [connecting, setConnecting] = React.useState(false);
@@ -90,7 +92,8 @@ export function ConnectedStores() {
   React.useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const shopifyStatus = params.get("shopify");
-    if (!shopifyStatus) return;
+    const wooStatus = params.get("woocommerce");
+    if (!shopifyStatus && !wooStatus) return;
 
     if (shopifyStatus === "connected") {
       const shop = params.get("shop");
@@ -99,7 +102,14 @@ export function ConnectedStores() {
       toast.error(params.get("reason") || "Could not complete Shopify connection.");
     }
 
+    if (wooStatus === "connected") {
+      toast.success("WooCommerce store authorized & initial import started!");
+    } else if (wooStatus === "error") {
+      toast.error(params.get("reason") || "Could not complete WooCommerce connection.");
+    }
+
     params.delete("shopify");
+    params.delete("woocommerce");
     params.delete("storeId");
     params.delete("shop");
     params.delete("reason");
@@ -141,6 +151,12 @@ export function ConnectedStores() {
     try {
       if (provider === "shopify" && !shopifyManual) {
         const { installUrl } = await startShopifyOAuth(workspaceId, storeUrl.trim());
+        window.location.assign(installUrl);
+        return;
+      }
+
+      if (provider === "woocommerce" && !wooManual) {
+        const { installUrl } = await startWooCommerceOAuth(workspaceId, storeUrl.trim());
         window.location.assign(installUrl);
         return;
       }
@@ -453,29 +469,44 @@ export function ConnectedStores() {
             ) : null}
 
             {provider === "woocommerce" ? (
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div className="space-y-1.5">
-                  <Label htmlFor="wc-key" className="text-xs">Consumer Key</Label>
-                  <Input
-                    id="wc-key"
-                    type="password"
-                    required
-                    value={consumerKey}
-                    onChange={(e) => setConsumerKey(e.target.value)}
-                    placeholder="ck_…"
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="wc-secret" className="text-xs">Consumer Secret</Label>
-                  <Input
-                    id="wc-secret"
-                    type="password"
-                    required
-                    value={consumerSecret}
-                    onChange={(e) => setConsumerSecret(e.target.value)}
-                    placeholder="cs_…"
-                  />
-                </div>
+              <div className="space-y-2.5">
+                {!wooManual ? (
+                  <p className="rounded-lg border border-violet-600/20 bg-violet-500/5 p-3 text-muted-foreground text-xs">
+                    We&apos;ll redirect you to your WordPress/WooCommerce store to click <strong>Approve</strong> once (PKR stores only). No manual Consumer Key/Secret needed.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="wc-key" className="text-xs">Consumer Key</Label>
+                      <Input
+                        id="wc-key"
+                        type="password"
+                        required
+                        value={consumerKey}
+                        onChange={(e) => setConsumerKey(e.target.value)}
+                        placeholder="ck_…"
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="wc-secret" className="text-xs">Consumer Secret</Label>
+                      <Input
+                        id="wc-secret"
+                        type="password"
+                        required
+                        value={consumerSecret}
+                        onChange={(e) => setConsumerSecret(e.target.value)}
+                        placeholder="cs_…"
+                      />
+                    </div>
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setWooManual((prev) => !prev)}
+                  className="text-muted-foreground text-xs underline-offset-4 hover:text-foreground hover:underline"
+                >
+                  {wooManual ? "Use 1-click WooCommerce approval instead" : "Use manual Consumer Key/Secret instead"}
+                </button>
               </div>
             ) : null}
 
@@ -485,12 +516,14 @@ export function ConnectedStores() {
               </Button>
               <Button type="submit" size="sm" disabled={connecting}>
                 {connecting
-                  ? provider === "shopify" && !shopifyManual
+                  ? (provider === "shopify" && !shopifyManual) || (provider === "woocommerce" && !wooManual)
                     ? "Redirecting…"
                     : "Verifying…"
                   : provider === "shopify" && !shopifyManual
                     ? "Connect with Shopify"
-                    : "Verify & Connect"}
+                    : provider === "woocommerce" && !wooManual
+                      ? "Connect with WooCommerce"
+                      : "Verify & Connect"}
               </Button>
             </DialogFooter>
           </form>
