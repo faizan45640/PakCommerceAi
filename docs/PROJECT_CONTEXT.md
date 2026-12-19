@@ -15,7 +15,7 @@ This project has two layers, and confusing them causes real bugs:
 | Layer | Source | Status |
 |---|---|---|
 | **The target system** | The product vision sections below | **Planned.** Mostly not built. |
-| **The current codebase** | This repository | **Phase 3 is done.** Catalogue API and seller copilot are in; store sync, WhatsApp, RAG, and the COD model are not. See [Implementation Status](#implementation-status). |
+| **The current codebase** | This repository | **Catalogue, orders, Customer 360, Rafiq (seller copilot), and the WhatsApp Sales Agent (inbox, LangGraph agent, Meta/Twilio/WAHA/simulator, AI double-confirm orders) are in.** Store sync, RAG, voice notes, and the COD model are not. See [Implementation Status](#implementation-status). |
 
 Sections describing vision, domain, philosophy, and invariants describe **where the project is going**. They are binding as *principles* — follow them when writing new code — but they do **not** describe what exists today.
 
@@ -109,12 +109,12 @@ The **Built?** column reflects the actual database schema and code today.
 | **Product** | An item sold by the seller. Products may exist across multiple connected stores. | ✅ `products` table, Zod contract, and CRUD API (T-020, T-021) |
 | **Inventory** | The centralized stock state managed by PakCommerce AI. Connected stores synchronize with this central inventory. | 🟡 Per-variant stock on `product_variants` (on hand, reserved, threshold); `inventory_state` is generated from available stock. `inventory` is a read-only view in the contract's shape, and `stock_movements` records every change (T-029). `POST /api/v1/inventory/adjustments` changes stock and writes the movement atomically (T-030). No inventory list endpoint and no sync engine yet |
 | **Order** | A purchase created by customers or synchronized from connected stores. | 🟡 Schema + draft API + confirm/stock (T-035–T-037): `create_draft_order`, `transition_order_status` (confirm writes `sale` movements). Ship/return and dashboard wiring still open. |
-| **Customer** | A buyer with order history and conversation history. | 🟡 `customers` and `customer_notes` tables (created from orders by phone), Zod contract, list/profile/notes API, and dashboard list and profile pages (T-043–T-048). No conversation history yet |
-| **Conversation** | Communication between customers and sellers. May contain AI interactions. | ❌ Not modelled |
+| **Customer** | A buyer with order history and conversation history. | ✅ `customers` and `customer_notes` tables (created from orders by phone), Zod contract, list/profile/notes/context API, dashboard list + Customer 360 profile, and customer panel in conversations (T-043–T-048, T-072). |
+| **Conversation** | Communication between customers and sellers. May contain AI interactions. | ✅ `conversations` and `messages` tables, state machine, inbox API, WhatsApp Web-style dashboard inbox, and Meta/Twilio/WAHA/simulator providers (T-067–T-075, `#107`–`#113`). |
 | **Courier** | A delivery provider connected by the seller. | ❌ Not modelled |
-| **AI Session** | An interaction between a customer or seller and one of the AI systems. | ❌ Not modelled |
+| **AI Session** | An interaction between a customer or seller and one of the AI systems. | 🟡 `copilot_chats` stores Rafiq transcripts; `apps/ml` checkpoints WhatsApp agent memory via `langgraph-checkpoint-postgres` (in-memory fallback when `AGENT_DATABASE_URL` is unset). |
 | **Insight** | A business observation generated from structured business data. | ❌ Not modelled |
-| **Audit Event** | A recorded system action for transparency and traceability. | 🟡 Stock changes only: `stock_movements` is append-only and records who, when, why and by how much. No general audit log |
+| **Audit Event** | A recorded system action for transparency and traceability. | 🟡 `stock_movements` (append-only stock history) and `ai_tool_calls` (append-only audit of tool calls by Rafiq and the WhatsApp agent, with input redaction). No general business audit log yet. |
 
 ---
 
@@ -122,7 +122,7 @@ The **Built?** column reflects the actual database schema and code today.
 
 PakCommerce AI contains two primary AI systems. They serve different users but operate on the same centralized business platform.
 
-> The **seller copilot is implemented**. The **WhatsApp sales agent is not**. There is no vector store and no RAG pipeline. `/dashboard/ai-sales-agent` redirects to the conversations screen, which is still static mock UI. `/dashboard/copilot` is a live chat against `POST /api/v1/copilot/chat`.
+> Both **Rafiq (seller copilot)** and the **WhatsApp sales agent** are implemented. There is still **no vector store and no RAG pipeline**. `/dashboard/conversations` is live (inbox, AI status strip, order approval, agent settings; `/dashboard/ai-sales-agent` redirects to it). `/dashboard/copilot` is a live chat against `POST /api/v1/copilot/chat`.
 
 ---
 
@@ -145,7 +145,9 @@ The WhatsApp Sales Agent represents the seller but never replaces them. It shoul
 
 **Planned runtime:** LangGraph, chosen for stateful workflow management, conversation memory, and built-in human handoff. Inbound messages arrive via a Twilio webhook. **Sellers own their own Twilio account, number, and billing** — the platform connects to it and never resells numbers.
 
-**Provider status (T-075 spike):** inbound now has a Meta WhatsApp Cloud API adapter (`apps/api/src/whatsapp/`, webhook at `/api/v1/webhooks/whatsapp`, seller replies and delivery statuses) behind a provider interface, configured for one number and one workspace from env. Twilio remains planned behind the same interface.
+**Provider status:** inbound and outbound run behind a replaceable provider interface (`apps/api/src/whatsapp/`) supporting **Meta Cloud API** (`/api/v1/webhooks/whatsapp`), **Twilio** (`/api/v1/webhooks/twilio`), **WAHA** self-hosted WhatsApp Web (`/api/v1/webhooks/waha`, with typing delay, hourly cap, and `@lid` JID handling), and **simulator** (local demos/tests). Current provider configs are single-number / single-workspace from env (spike-level; per-seller credential storage is still open).
+
+**Agent runtime:** Python FastAPI + LangGraph in `apps/ml` (`POST /agent/respond`), calling shared Express tools via `/api/v1/agent/*`. Supports EN/UR/Roman-UR intent classification, policy guardrails, human handoff, and double-confirmation AI draft/confirm orders. See [`docs/agent-intents.md`](agent-intents.md) and [`apps/ml/README.md`](../apps/ml/README.md).
 
 ---
 
@@ -174,65 +176,64 @@ A decision model (Jev, or any classifier that returns a choice, a score, or a ye
 
 # Implementation Status
 
-**As of 2026-10-11.** Update this section whenever a slice lands.
+**As of 2026-12-19.** Update this section whenever a slice lands.
 
 ## Proposal phase tracking
 
-The proposal defines a 20-week, 8-phase plan. Current position: **Phase 3 is complete. The catalogue API and seller copilot landed before store sync and the WhatsApp agent.** Phases 4, 5, and 7 have not started.
+The proposal defines a 20-week, 8-phase plan. Current position: **Catalogue, orders (draft/confirm/cancel), Customer 360, Rafiq (copilot), and the WhatsApp Sales Agent (inbox, LangGraph agent, AI double-confirm orders) are implemented.** Store sync, RAG, voice notes, ML/COD risk scoring, courier routing, and ship/return flows are not started.
 
 | Phase | Weeks | Scope | Status |
 |---|---|---|---|
 | 1 | 1–2 | Requirements, competitor study, scope | ✅ Done (proposal submitted) |
-| 2 | 3–4 | Architecture, ERD, UI wireframes, API feasibility | 🟡 Partial — no ERD in repo |
-| 3 | 5–7 | Backend setup, database, auth, dashboard base | ✅ Done. Auth is wired. Most dashboard screens still render mock data |
+| 2 | 3–4 | Architecture, ERD, UI wireframes, API feasibility | 🟡 Partial — design artifacts are in untracked `DesignDocument/` |
+| 3 | 5–7 | Backend setup, database, auth, dashboard base | ✅ Done. Auth, catalogue, orders table/detail/form, customers, conversations, and copilot are wired; remaining dashboard screens still render mock data |
 | 4 | 8–10 | Shopify/WooCommerce connectors, product/order/inventory sync, selective SKU rules | ❌ Not started |
-| 5 | 11–13 | WhatsApp AI agent, Twilio webhooks, conversation memory, draft orders, begin ML training | ❌ Not started |
-| 6 | 14–15 | Seller copilot, RAG pipeline, tool calls, approval system, finalize COD model | 🟡 Rafiq (copilot) UI, persistence, tool calls, and write approval are in. RAG and the COD model are not |
-| 7 | 16–17 | COD/risk scoring integration, AI insights, courier selection engine, audit logs | ❌ Not started. Logistics UI and `getCourierPerformance` are hardcoded |
-| 8 | 18–20 | Testing, bug fixing, final report, presentation, live demo | ❌ Not started |
+| 5 | 11–13 | WhatsApp AI agent, webhooks, conversation memory, draft orders, begin ML training | 🟡 WhatsApp inbox, Meta/Twilio/WAHA/simulator adapters, LangGraph agent, Postgres checkpointer, and AI double-confirm orders are in. Voice notes and ML training have not started |
+| 6 | 14–15 | Seller copilot, RAG pipeline, tool calls, approval system, finalize COD model | 🟡 Rafiq (copilot) UI, persistence, tool calls, write approval, and `ai_tool_calls` audit log are in. RAG and the COD model are not |
+| 7 | 16–17 | COD/risk scoring integration, AI insights, courier selection engine, audit logs | 🟡 `stock_movements` and `ai_tool_calls` audit logs exist. COD/risk scoring, courier selection, and AI insights are not started; logistics UI and `getCourierPerformance` are hardcoded |
+| 8 | 18–20 | Testing, bug fixing, final report, presentation, live demo | 🟡 Unit, integration, and ML agent tests exist and run in CI. Final report/demo pending |
 
 ## What exists in code
 
 **`apps/web` — Next.js 16 App Router, port 3000**
 
-- Sidebar routes: products, inventory, orders, customers, conversations, approvals, logistics, analytics, copilot, settings
+- Sidebar routes: products, inventory, orders, customers, conversations, approvals, logistics, analytics, copilot, settings (plus public `/privacy`)
 - Older paths redirect: `sales-and-orders` → orders, `inventory-management` → inventory, `ai-insights-and-copilot` → copilot, `ai-sales-agent` → conversations, `account-settings` → settings. `/` and `/dashboard` land on `/dashboard/orders`
-- Orders, inventory, logistics, conversations, approvals, and analytics render **hardcoded mock data**
-- The products page reads the real product API (list + current workspace). Customers has a real list and Customer 360 profile
+- **Live (API-wired):** Products (+ categories, studio, archive), Orders (table, detail with confirm/cancel + stock warnings, manual order form), Customers (list + 360 profile + notes), Conversations (WhatsApp Web-style inbox, customer panel, AI status strip, order approval card, agent settings), and Rafiq (`/dashboard/copilot`)
+- **Still mock data:** Orders overview widgets, Inventory, Approvals, Logistics & Courier, Analytics, and Settings
 - Login and register call Supabase Auth (`signInWithPassword` / sign-up). Sign-out is wired in the sidebar
 - `proxy.ts` (Next 16's renamed middleware) refreshes the Supabase SSR session
-- The Rafiq page (`/dashboard/copilot`) lists/creates chats, streams turns to `POST /api/v1/copilot/chat`, and archives or deletes history — all with the session access token
-- `apps/web/src/lib/api/api-client.ts` can call the API with that token. Products UI is not wired yet
 - `apps/web/src/architecture.test.ts` fails CI if web source queries Supabase tables, calls `.rpc()`, or touches the service-role key
 
 **`apps/api` — Express 5, port 4000**
 
-- Product CRUD at `/api/v1/products` — create, list/search, read, update, archive. Documented in [`api.md`](api.md)
-- Stock at `/api/v1/inventory` — `POST /adjustments` sets a variant's stock and records the movement, `GET /movements` lists the history
-- Rafiq (copilot) at `POST /api/v1/copilot/chat` plus `/api/v1/copilot/chats` CRUD/archive. Streams with the Vercel AI SDK. Write tools require seller approval before they run. Transcripts live in `copilot_chats`
-- Seller scoping is not done in handler code: `requireAuth` verifies the token, and each request builds a Supabase client carrying it so RLS filters inside Postgres
-- `healthRouter` is mounted at `/health` and `/api/v1`. Protected routers sit below `requireAuth`
-- `src/app.ts` exports `createApp()`; `src/index.ts` loads env and binds the port. Split so tests can drive the app in-process
-- CORS restricted to `APP_URL`, JSON body parsing enabled
-- `src/lib/supabase.ts` wraps the integrations client factories. Auth verification and the per-request seller client both use it
-- No webhook handlers, no store connectors, no background jobs
+- Product & category CRUD (`/api/v1/products`, `/api/v1/categories`, `/api/v1/workspaces/:workspaceId/categories`)
+- Inventory adjustments and movements (`/api/v1/inventory/adjustments`, `/api/v1/inventory/movements`)
+- Orders (`/api/v1/orders` create/list/detail/transition for `draft → confirmed|cancelled`, plus AI source fields)
+- Customers (`/api/v1/customers` list/context/detail/notes)
+- Conversations & Sales Agent (`/api/v1/conversations`, `/api/v1/sales-agent/settings`, `POST /api/v1/conversations/:id/order-approval`, `mock-inbound` for simulator mode)
+- Rafiq (copilot) at `POST /api/v1/copilot/chat` plus `/api/v1/copilot/chats` CRUD/archive (streaming Vercel AI SDK, HITL write approvals)
+- Shared tool registry (`apps/api/src/tools/`) audited to `ai_tool_calls`, exposed to `apps/ml` at `/api/v1/agent/*` (bearer `AGENT_SERVICE_TOKEN`)
+- WhatsApp webhooks: `/api/v1/webhooks/whatsapp` (Meta), `/api/v1/webhooks/twilio` (Twilio), `/api/v1/webhooks/waha` (WAHA), plus `simulator` provider
+- Seller scoping is enforced by Postgres RLS via per-request Supabase clients carrying the verified bearer token; service-role admin client is restricted to trusted server paths (webhooks, ingest, audit, agent tools)
+- Documented in [`api.md`](api.md)
 
-**`apps/ml` — not scaffolded**
+**`apps/ml` — FastAPI + LangGraph, port 8000**
 
-- `pyproject.toml` (ruff + pytest config), `.python-version` (3.12), two toolchain tests
-- `requirements.txt` has FastAPI and uvicorn **commented out**
-- No model, no training pipeline, no dataset
+- Working **WhatsApp Sales Agent** service (`app/main.py`, `app/graph.py`, `app/intents.py`, `app/orders.py`, `app/tools_client.py`, `app/checkpoint.py`, `app/llm.py`)
+- Runtime deps pinned in `requirements.txt` (FastAPI, uvicorn, LangGraph, `langgraph-checkpoint-postgres`, LangChain DeepSeek/Google/OpenAI/Ollama)
+- Covered by pytest tests (`apps/ml/tests/`) with fake models and mocked Node tools
+- **Not started:** COD/RTO risk model (`scikit-learn` / SHAP), RAG (`pgvector` / embeddings), courier decision engine, voice-note STT, and hosted deployment
 
 **`packages/shared`**
 
-- Zod contracts for products (variants, images, options, inventory state, search queries), workspaces, inventory movements, categories, orders, and API envelopes
-- `apps/api` validates product requests against these schemas. `apps/web` parses API errors with `apiErrorSchema`
-- 109 unit tests, including the inventory, category, and order contracts added after the August status snapshot
+- Zod contracts for `api`, `categories`, `conversations`, `customers`, `inventory`, `orders`, `products`, and `workspaces`
+- Shared across `apps/api` and `apps/web`
 
 **`packages/integrations`**
 
 - Supabase client + admin client factories, env config resolution, generated `database.types.ts`
-- Only Supabase. No Shopify, WooCommerce, Twilio, or courier adapters.
+- Only Supabase. No Shopify, WooCommerce, or courier adapters.
 
 **`packages/ai`**
 
@@ -240,13 +241,15 @@ The proposal defines a 20-week, 8-phase plan. Current position: **Phase 3 is com
 
 ## Database schema
 
-Twelve tables: `profiles`, `seller_profiles`, `workspaces`, `products`, `product_variants`,
+Eighteen tables: `profiles`, `seller_profiles`, `workspaces`, `products`, `product_variants`,
 `product_images`, `categories`, `copilot_chats`, `stock_movements`, `orders`,
-`order_items`, `order_status_history`.
-Nine enums: `seller_verification_status`, `workspace_status`, `product_status`,
+`order_items`, `order_status_history`, `customers`, `customer_notes`, `conversations`,
+`messages`, `ai_tool_calls`, `sales_agent_settings`.
+Fourteen enums: `seller_verification_status`, `workspace_status`, `product_status`,
 `product_variant_status`, `inventory_state`, `stock_movement_reason`, `order_status`,
-`order_channel`, `order_payment_method`.
-Two views: `product_list_view`, `inventory`.
+`order_channel`, `order_payment_method`, `customer_note_kind`, `conversation_state`,
+`message_direction`, `message_sender`, `message_status`.
+Three views: `product_list_view`, `inventory`, `customer_summary`.
 
 ✅ **`supabase/migrations/` now exists** and `supabase db reset` rebuilds the whole schema
 from source. Migrations are append-only: a mistake in a shipped migration is corrected by a
@@ -286,7 +289,8 @@ equal the sum of line totals.
 
 | Issue | Location | Impact |
 |---|---|---|
-| CD uploads `apps/web/dist` | `.github/workflows/cd.yml` | Next.js builds to `.next` — artifact is always empty |
+| `deploy-ml` job is still a stub | `.github/workflows/cd.yml` | Says `apps/ml` is not scaffolded even though the FastAPI + LangGraph agent exists; `render.yaml` also has no service for `apps/ml` and omits `ML_URL` / `AGENT_SERVICE_TOKEN` / `WHATSAPP_*` / `WAHA_*` |
+| `waha.ts` rate-limit / JID state is in-memory | `apps/api/src/whatsapp/waha.ts` | `chatIdByFrom`, `lastSentAt`, and `sentTimestamps` reset on restart and only work on a single API instance |
 | 8 npm advisories (1 moderate, 7 high) | root `package-lock.json` | Untriaged dependency vulnerabilities. Needs audit triage before enabling audit gate. |
 | No branch protection on `dev` / `main` | GitHub repository settings | CI is advisory; a red branch can still be merged |
 | `workspaces` grants `ALL` to `anon` | `supabase/migrations/20260818100001_...sql`, privileges section | Pre-existing, inherited from the hosted schema. Not a leak — RLS returns zero rows for `anon` — but `profiles` and `seller_profiles` stop `anon` at *both* the privilege layer and RLS, while `workspaces` relies on RLS alone. `ALL` also includes `TRUNCATE`, which RLS does not filter. **Fix:** `revoke all on public.workspaces from anon` in a follow-up migration |
@@ -297,6 +301,7 @@ equal the sum of line totals.
 
 | Was reported | Reality |
 |---|---|
+| CD uploads `apps/web/dist` | **Fixed.** `.github/workflows/cd.yml` now uploads `apps/web/.next`. |
 | 🔴 `npm run build` fails prerendering `/dashboard/account-settings` | **Fixed.** Caused by `lucide-react` v1 calling `createContext` at module scope without `"use client"`, which breaks any RSC importing an icon. Pinned to `0.577.0`; full build passes. |
 | `.env` path breaks in the production build | **Was never true.** `apps/api/src` and `apps/api/dist` sit at the same depth, so `../../../.env` resolves to the repo root from both. |
 | `ci-cd.md` says Node 20 and `vite build` | **Corrected.** |
@@ -308,23 +313,24 @@ equal the sum of line totals.
 # Architecture As Built
 
 ```text
-┌──────────────────────────┐         ┌──────────────────────────────┐
-│  apps/web  :3000         │  chat   │  apps/api  :4000             │
-│  Next.js 16              │ ──────► │  Express 5                   │
-│  copilot (live)          │  Bearer │  /api/v1/products            │
-│  other screens (mock)    │         │  /api/v1/copilot/chat        │
-│  Supabase Auth           │         │  /health                     │
-└──────────┬───────────────┘         └──────────────┬───────────────┘
-           │ auth only                              │ user-scoped client
-           ▼                                        ▼
-              packages/integrations  +  packages/shared (Zod)
-                          │
-                          ▼
-                 Supabase PostgreSQL
-     profiles · seller_profiles · workspaces · products · product_variants
+┌──────────────────────────┐         ┌──────────────────────────────┐        ┌──────────────────────────┐
+│  apps/web  :3000         │ Bearer  │  apps/api  :4000             │ HTTP   │  apps/ml  :8000          │
+│  Next.js 16              │ ──────► │  Express 5                   │ ─────► │  FastAPI + LangGraph     │
+│  live: products, orders  │         │  REST API + Rafiq copilot    │ ◄───── │  WhatsApp Sales Agent    │
+│  table/detail/form,      │         │  shared tool registry        │ /agent │  (checkpointer; no COD   │
+│  customers, inbox, Rafiq │         │  Meta / Twilio / WAHA / sim  │  tools │   model or RAG yet)      │
+│  mock: inv/appr/log/anly │         └──────────────┬───────────────┘        └──────────────────────────┘
+└──────────┬───────────────┘                        │ user-scoped / admin client
+           │ auth only                              ▼
+           ▼                          packages/integrations + packages/shared (Zod)
+       Supabase Auth                                │
+                                                    ▼
+                                           Supabase PostgreSQL
+                     18 tables (identity, catalogue, inventory, orders, customers,
+                        conversations, messages, ai_tool_calls, sales_agent_settings)
 ```
 
-Auth stays in the browser. Business data for the copilot goes through Express. Every other dashboard screen still skips the API and renders constants. Web source is not allowed to query tables directly — `architecture.test.ts` enforces that.
+Auth stays in the browser. Business data goes through Express, and `apps/web/src/architecture.test.ts` fails CI if web source queries tables directly. WhatsApp webhooks land in Express, which calls the Python LangGraph agent in `apps/ml` and exposes the shared tool registry back over `/api/v1/agent/*`. Store sync, RAG, voice notes, and the COD/courier ML models are not built yet.
 
 Target architecture from the proposal — for reference, not yet real:
 

@@ -82,7 +82,7 @@ pytest tests/ -q
 
 Python version is pinned in `apps/ml/.python-version` (3.12) and asserted by `tests/test_package.py`, which fails if it drifts from `requires-python` in `pyproject.toml`.
 
-When you scaffold FastAPI, uncomment runtime deps in `apps/ml/requirements.txt`.
+Runtime dependencies for the FastAPI + LangGraph WhatsApp Sales Agent are already pinned in `apps/ml/requirements.txt`. Add ML dependencies (e.g. `scikit-learn`, `shap`) there when the COD risk model starts.
 
 ### Job 4: CI success gate
 
@@ -274,9 +274,10 @@ For Python-only code, add checks under `apps/ml` or create a new workflow job.
 .nvmrc                   # Node 22 (used by CI)
 apps/ml/
 ├── .python-version      # Python 3.12 (used by CI)
-├── requirements-dev.txt # ruff, pytest
-├── requirements.txt     # FastAPI runtime (future)
+├── requirements-dev.txt # ruff, pytest + runtime deps
+├── requirements.txt     # FastAPI + LangGraph agent runtime deps
 ├── pyproject.toml       # Ruff/pytest config
+├── app/                 # FastAPI + LangGraph sales agent
 └── tests/               # Python tests
 
 scripts/ci-local.sh      # Run full CI locally

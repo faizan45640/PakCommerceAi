@@ -10,15 +10,16 @@ Written and verified on **Windows 10 + PowerShell**, Node 22.13.0, npm 11.11.0. 
 
 | Service | Workspace | Port | State |
 |---|---|---|---|
-| Seller dashboard | `apps/web` | **3000** | ✅ Runs. Copilot chat calls the API. Other screens render mock data or empty placeholders. |
-| Backend API | `apps/api` | **4000** | ✅ Runs. Health, product CRUD, and copilot chat. |
+| Seller dashboard | `apps/web` | **3000** | ✅ Runs. Auth, products, orders (table/detail/form), customers, WhatsApp inbox, and Rafiq copilot call the API. Orders overview widgets, inventory, approvals, logistics, analytics, and settings render mock data. |
+| Backend API | `apps/api` | **4000** | ✅ Runs. Health, products, categories, inventory adjustments/movements, orders, customers, conversations, sales-agent settings, copilot chat, `/api/v1/agent/*` tools, and WhatsApp webhooks (`meta`, `twilio`, `waha`, `simulator`). |
 | Local database | `supabase/` | **54322** | ✅ Runs via Docker. `npx supabase start`. |
-| ML service | `apps/ml` | — | ❌ **Nothing to run.** Not scaffolded yet. |
+| ML / Sales Agent service | `apps/ml` | **8000** | ✅ Agent runs (`npm run dev:ml`, FastAPI + LangGraph WhatsApp agent). COD risk model, RAG, and courier scoring are not started yet. |
 
 Login uses Supabase Auth, so the web app needs its env file even to sign in. The copilot
 also needs the API running, and a configured model provider if you want a real answer
-instead of the setup message. Products, orders (list and detail) and customers read the API.
-Inventory, logistics, conversations, approvals, and analytics do not read the database.
+instead of the setup message. Products, categories, orders (table, detail, manual form),
+customers, and conversations read the API. Orders overview widgets, inventory, logistics,
+approvals, analytics, and settings do not read the database.
 
 Setup, migration rules and deploy steps are in
 [`supabase-setup.md`](supabase-setup.md#migrations). See the status table in the [README](../README.md).
@@ -32,12 +33,12 @@ Setup, migration rules and deploy steps are in
 | **Node.js** | **22 or higher** (pinned in `.nvmrc`) | Everything | `node -v` |
 | **npm** | 10+ (ships with Node 22) | Everything | `npm -v` |
 | **Git** | any recent | Cloning | `git --version` |
-| **Python** | **3.12** (pinned in `apps/ml/.python-version`) | ML **CI checks only** | `python --version` |
+| **Python** | **3.12** (pinned in `apps/ml/.python-version`) | WhatsApp Sales Agent (`apps/ml`) & ML CI checks | `python --version` |
 | **Docker** | any recent | Local database + integration tests only | `docker info` |
 
 Node 22 is enforced by `engines` in the root `package.json`. Older versions will fail or behave unpredictably.
 
-Python is **not needed to run the app** — only for `npm run ci:ml`. Skip it for now if you are working on web or api.
+Python is only needed to run the WhatsApp Sales Agent (`apps/ml`) or `npm run ci:ml`. Skip it if you are only working on web or api.
 
 Using `nvm`:
 
@@ -182,12 +183,19 @@ also exist, and both require a Supabase access token. See [`api.md`](api.md).
 | Route | Expected |
 |---|---|
 | `/` | 307 redirect → `/dashboard/orders` |
+| `/privacy` | 200, public privacy policy page |
 | `/dashboard` | 307 redirect → `/dashboard/orders` |
-| `/dashboard/orders` | 200, mock data |
+| `/dashboard/products` | 200, live API (catalogue + categories) |
+| `/dashboard/orders` | 200, live orders table + mock overview widgets |
+| `/dashboard/orders/new` | 200, live manual order form |
+| `/dashboard/customers` | 200, live Customer 360 list and profiles |
+| `/dashboard/conversations` | 200, live WhatsApp inbox, AI status, order approval, and agent settings |
 | `/dashboard/inventory` | 200, mock data |
+| `/dashboard/approvals` | 200, mock data |
+| `/dashboard/analytics` | 200, mock data |
 | `/dashboard/copilot` | 200, Rafiq live chat (persisted history) when the API is running |
 | `/dashboard/logistics-and-courier` | 200, mock data |
-| `/dashboard/settings` | 200 |
+| `/dashboard/settings` | 200, mock data |
 | `/dashboard/sales-and-orders` | 307 redirect → `/dashboard/orders` |
 | `/dashboard/inventory-management` | 307 redirect → `/dashboard/inventory` |
 | `/dashboard/ai-insights-and-copilot` | 307 redirect → `/dashboard/copilot` |
@@ -215,10 +223,10 @@ npm run ci           # lint + typecheck + test + build
 Run one workspace's tests while you work:
 
 ```bash
-npm run test -w @pakcommerce/shared          # 109 tests
-npm run test -w @pakcommerce/integrations    # 16 tests
-npm run test -w @pakcommerce/api             # 119 tests
-npm run test -w @pakcommerce/web             # 15 tests
+npm run test -w @pakcommerce/shared
+npm run test -w @pakcommerce/integrations
+npm run test -w @pakcommerce/api
+npm run test -w @pakcommerce/web
 ```
 
 Watch mode, for the workspace you are editing:
@@ -234,7 +242,7 @@ Schema and row-level-security tests need a real Postgres, so they are kept out o
 
 ```bash
 npx supabase start                                     # Docker must be running
-npm run test:integration                               # integrations (94) and api (60)
+npm run test:integration                               # integrations + api database tests
 ```
 
 > **Historical note.** Earlier revisions of this runbook said `npm run build` failed while
@@ -418,13 +426,14 @@ The temporary token expires in about 24 hours; regenerate it or create a System 
 
 ### Switching the WhatsApp provider
 
-`WHATSAPP_PROVIDER=meta|twilio|simulator` (default `meta`). `WHATSAPP_WORKSPACE_ID` is shared; the rest is per provider. The inactive provider's webhook returns 404, and so does the active one if its env is incomplete.
+`WHATSAPP_PROVIDER=meta|twilio|waha|simulator` (default `meta`). `WHATSAPP_WORKSPACE_ID` is shared; the rest is per provider. Inactive provider webhooks return 404, and so does the active one if its env is incomplete.
 
 | Provider | Required env |
 |---|---|
 | `meta` | `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN` (optional `WHATSAPP_GRAPH_VERSION`) |
-| `simulator` | none (optional `WHATSAPP_WORKSPACE_ID`); no network, both webhooks answer 404. See "Run the sales agent locally without WhatsApp" |
+| `simulator` | none (optional `WHATSAPP_WORKSPACE_ID`); no network, webhooks answer 404. See "Run the sales agent locally without WhatsApp" |
 | `twilio` | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_WHATSAPP_FROM` (e.g. `whatsapp:+14155238886`), `TWILIO_WEBHOOK_PUBLIC_URL` |
+| `waha` | `WAHA_BASE_URL`, `WAHA_API_KEY`, `WAHA_WEBHOOK_SECRET`, `WHATSAPP_WORKSPACE_ID` (optional `WAHA_SESSION`, default `default`; optional `WAHA_MAX_OUTBOUND_PER_HOUR`, default `120`). Webhook: `POST /api/v1/webhooks/waha` (`X-Webhook-Hmac` SHA-512 or `X-Webhook-Secret`) |
 
 Twilio sandbox setup:
 
@@ -459,7 +468,7 @@ The AI reply pipeline works end to end with no WhatsApp account: the **simulator
    ```
    `aiEnabled` in the body overrides the setting. The call returns at once; the AI message appears in the thread a few seconds later, and the conversation moves to `human_takeover` (with a short reason) when the agent hands off, is unreachable, or is not configured.
 
-The simulator is refused when `NODE_ENV=production` unless `ALLOW_SIMULATOR_IN_PRODUCTION=true` (demo opt-in). Mock inbound answers `409` while a real provider (Meta/Twilio) is configured. Turning **AI replies** off moves the workspace's `ai_active` conversations to `open`. A sweep every minute hands off `ai_active` threads whose buyer message went unanswered for 2 minutes (for example after an API restart) with the reason "AI didn't answer in time".
+The simulator is refused when `NODE_ENV=production` unless `ALLOW_SIMULATOR_IN_PRODUCTION=true` (demo opt-in). Mock inbound answers `409` while a real provider (Meta/Twilio/WAHA) is configured. Turning **AI replies** off moves the workspace's `ai_active` conversations to `open`. A sweep every minute hands off `ai_active` threads whose buyer message went unanswered for 2 minutes (for example after an API restart) with the reason "AI didn't answer in time".
 
 Switches: `SALES_AGENT_PIPELINE=off` disables AI turns entirely. Turns for one conversation run one after another inside the API process; running several API instances needs a database lock first.
 
