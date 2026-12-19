@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, ChevronUp, Package, Plus, RefreshCw } from "lucide-react";
 import type { ProductListItem, Workspace } from "@pakcommerce/shared";
+import { toast } from "sonner";
 
 import { EmptyState } from "@/components/dashboard/empty-state";
 import { LoadingState } from "@/components/dashboard/loading-state";
@@ -12,9 +13,14 @@ import {
   fetchCurrentWorkspace,
   fetchProducts,
 } from "@/lib/api/products";
+import {
+  fetchProductStoreLinks,
+  syncSingleProduct,
+  type ProductStoreLinkInfo,
+} from "@/lib/api/stores";
 
 import { ProductArchiveDialog } from "./_components/product-archive-dialog";
-import { ProductFilters } from "./_components/product-filters";
+import { ProductFilters, type ProductSourceFilter } from "./_components/product-filters";
 import { ProductKpiCards } from "./_components/product-kpi-cards";
 import { ProductStudio } from "./_components/product-studio";
 import { ProductTable } from "./_components/product-table";
@@ -28,7 +34,12 @@ export default function ProductsPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [stockFilter, setStockFilter] = useState("all");
+  const [sourceFilter, setSourceFilter] = useState<ProductSourceFilter>("all");
   const [sortBy, setSortBy] = useState("updated_desc");
+
+  // Store Links (Shopify / WooCommerce / PakCommerce only)
+  const [storeLinksByProduct, setStoreLinksByProduct] = useState<Record<string, ProductStoreLinkInfo[]>>({});
+  const [syncingProductId, setSyncingProductId] = useState<string | null>(null);
 
   // UI States
   const [isLoading, setIsLoading] = useState(true);
@@ -81,16 +92,20 @@ export default function ProductsPage() {
         const statuses = statusFilter !== "all" ? [statusFilter] : undefined;
         const inventoryStates = stockFilter !== "all" ? [stockFilter] : undefined;
 
-        const result = await fetchProducts({
-          workspaceId: wsId,
-          query: searchQuery.trim() || undefined,
-          statuses,
-          inventoryStates,
-          sort: sortBy,
-        });
+        const [result, links] = await Promise.all([
+          fetchProducts({
+            workspaceId: wsId,
+            query: searchQuery.trim() || undefined,
+            statuses,
+            inventoryStates,
+            sort: sortBy,
+          }),
+          fetchProductStoreLinks(wsId).catch(() => ({})),
+        ]);
 
         setProducts(result.items);
         setTotalCount(result.meta.total);
+        setStoreLinksByProduct(links);
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : "Failed to load products.";
         setErrorMessage(msg);
@@ -118,6 +133,29 @@ export default function ProductsPage() {
   const handleRefresh = () => {
     if (workspace) {
       void loadProducts(workspace.id);
+    }
+  };
+
+  const visibleProducts = useMemo(() => {
+    if (sourceFilter === "all") return products;
+    return products.filter((product) => {
+      const links = storeLinksByProduct[product.id] ?? [];
+      if (sourceFilter === "local") return links.length === 0;
+      return links.some((link) => link.provider === sourceFilter);
+    });
+  }, [products, sourceFilter, storeLinksByProduct]);
+
+  const handleSyncProduct = async (product: ProductListItem) => {
+    if (!workspace || syncingProductId) return;
+    setSyncingProductId(product.id);
+    try {
+      const result = await syncSingleProduct(workspace.id, product.id);
+      if (result.failed > 0) toast.warning(`${product.title}: ${result.summary}`);
+      else toast.success(`${product.title}: ${result.summary}`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not sync product.");
+    } finally {
+      setSyncingProductId(null);
     }
   };
 
@@ -235,6 +273,8 @@ export default function ProductsPage() {
         onStatusChange={setStatusFilter}
         stockFilter={stockFilter}
         onStockChange={setStockFilter}
+        sourceFilter={sourceFilter}
+        onSourceChange={setSourceFilter}
         sortBy={sortBy}
         onSortChange={setSortBy}
         onRefresh={handleRefresh}
@@ -255,17 +295,17 @@ export default function ProductsPage() {
             Retry
           </Button>
         </div>
-      ) : products.length === 0 ? (
+      ) : visibleProducts.length === 0 ? (
         <EmptyState
-          title={searchQuery || statusFilter !== "all" || stockFilter !== "all" ? "No matching products" : "No products yet"}
+          title={searchQuery || statusFilter !== "all" || stockFilter !== "all" || sourceFilter !== "all" ? "No matching products" : "No products yet"}
           description={
-            searchQuery || statusFilter !== "all" || stockFilter !== "all"
+            searchQuery || statusFilter !== "all" || stockFilter !== "all" || sourceFilter !== "all"
               ? "Try adjusting your search query or filters to find what you're looking for."
               : "Start by adding your first product with prices in PKR and inventory counts. It will automatically be ready to sync to your stores."
           }
           icon={<Package className="size-6 text-muted-foreground" />}
           action={
-            searchQuery || statusFilter !== "all" || stockFilter !== "all" ? (
+            searchQuery || statusFilter !== "all" || stockFilter !== "all" || sourceFilter !== "all" ? (
               <Button
                 variant="outline"
                 size="sm"
@@ -273,6 +313,7 @@ export default function ProductsPage() {
                   setSearchQuery("");
                   setStatusFilter("all");
                   setStockFilter("all");
+                  setSourceFilter("all");
                 }}
               >
                 Reset Filters
@@ -287,7 +328,10 @@ export default function ProductsPage() {
         />
       ) : (
         <ProductTable
-          products={products}
+          products={visibleProducts}
+          storeLinksByProduct={storeLinksByProduct}
+          syncingProductId={syncingProductId}
+          onSyncProduct={(p) => void handleSyncProduct(p)}
           onEdit={handleOpenEditStudio}
           onArchive={(p) => setProductToArchive(p)}
         />
