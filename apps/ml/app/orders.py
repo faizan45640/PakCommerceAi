@@ -223,8 +223,9 @@ def gate_create_draft(
     pending_known: bool,
     pending: dict[str, Any] | None,
     summary: dict[str, Any] | None,
+    confirmed_yes: bool = False,
 ) -> str | None:
-    """A draft needs: the summary shown in the previous turn, and a bare yes to it."""
+    """A draft needs: the summary shown in the previous turn, and an unconditional yes to it."""
     if not pending_known:
         return "blocked: pending order lookup failed. Tell the buyer a seller will follow up."
     if pending:
@@ -234,7 +235,7 @@ def gate_create_draft(
             "blocked: no order summary was shown in the previous message. Call "
             "recordOrderSummary, show the summary and ask for a yes."
         )
-    if not is_bare_yes(body):
+    if not (confirmed_yes or is_bare_yes(body)):
         return (
             "blocked: the buyer did not simply say yes to the summary. Show an updated summary "
             "with recordOrderSummary or answer their question."
@@ -250,6 +251,7 @@ def gate_order_action(
     pending: dict[str, Any] | None,
     intent: str,
     body: str,
+    confirmed_yes: bool = False,
 ) -> str | None:
     """confirmOrder / cancelOrderDraft act only on the draft loaded from the DB at turn start."""
     if not pending_known:
@@ -258,7 +260,9 @@ def gate_order_action(
         return "blocked: there is no draft order to act on."
     if str(args.get("orderId")) != str(pending.get("orderId")):
         return "blocked: orderId does not match the pending order. Use the orderId given above."
-    if name == "confirmOrder" and not (intent == "order_confirm" and is_bare_yes(body)):
+    if name == "confirmOrder" and not (
+        intent == "order_confirm" and (confirmed_yes or is_bare_yes(body))
+    ):
         return (
             "blocked: confirmOrder needs a NEW message that is just a yes, sent after the buyer "
             "saw the order ref and total. Ask them to reply HAAN."
