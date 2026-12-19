@@ -163,7 +163,7 @@ export function ProductTable({
             <TableHead className="font-semibold text-foreground">Price</TableHead>
             <TableHead className="font-semibold text-foreground">Variants</TableHead>
             <TableHead className="font-semibold text-foreground">Inventory</TableHead>
-            <TableHead className="hidden lg:table-cell font-semibold text-foreground">Channels</TableHead>
+            <TableHead className="font-semibold text-foreground">Source</TableHead>
             <TableHead className="text-right font-semibold text-foreground">Actions</TableHead>
           </TableRow>
         </TableHeader>
@@ -249,7 +249,7 @@ export function ProductTable({
                 </TableCell>
 
                 {/* Real Source / Connected Store Badges */}
-                <TableCell className="hidden lg:table-cell">
+                <TableCell>
                   {renderStoreBadges(storeLinksByProduct[product.id] ?? [])}
                 </TableCell>
 
