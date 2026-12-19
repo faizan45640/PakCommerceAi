@@ -21,6 +21,7 @@ import type { Request } from "express";
 import { NotFoundError, ValidationError } from "../lib/http-errors.js";
 import { createApiSupabaseAdminClient } from "../lib/supabase.js";
 import type { SellerContext } from "../middleware/seller-context.js";
+import { enqueueStoreSync } from "../queue/store-sync-queue.js";
 import { syncStoreProductsByService } from "./store-service.js";
 
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
@@ -291,9 +292,17 @@ export async function completeShopifyOAuthCallback(
     console.warn(`[shopify-oauth] Skipping webhook registration for non-HTTPS URL: ${webhookUrl}`);
   }
 
-  // Run initial product/variant import (including image_url) right away.
+  // Enqueue initial product/variant import on BullMQ when Redis is configured, else run inline.
   try {
-    await syncStoreProductsByService(storeId, verified.workspace_id, verified.seller_id);
+    const queued = await enqueueStoreSync({
+      storeId,
+      workspaceId: verified.workspace_id,
+      sellerId: verified.seller_id,
+      triggeredBy: "oauth",
+    });
+    if (!queued.queued) {
+      await syncStoreProductsByService(storeId, verified.workspace_id, verified.seller_id);
+    }
   } catch (error) {
     console.error(`[shopify-oauth] Initial sync failed for ${shop}:`, error);
   }

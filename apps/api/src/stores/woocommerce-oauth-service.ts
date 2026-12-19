@@ -17,6 +17,7 @@ import type { Request } from "express";
 import { NotFoundError, ValidationError } from "../lib/http-errors.js";
 import { createApiSupabaseAdminClient } from "../lib/supabase.js";
 import type { SellerContext } from "../middleware/seller-context.js";
+import { enqueueStoreSync } from "../queue/store-sync-queue.js";
 import { resolveApiPublicUrl, resolveWebAppUrl } from "./shopify-oauth-service.js";
 import { syncStoreProductsByService } from "./store-service.js";
 
@@ -203,9 +204,17 @@ export async function completeWooCommerceOAuthCallback(
     }
   }
 
-  // Run initial product/variant import (including image_url).
+  // Enqueue initial product/variant import on BullMQ when Redis is configured, else run inline.
   try {
-    await syncStoreProductsByService(storeId, verified.workspace_id, verified.seller_id);
+    const queued = await enqueueStoreSync({
+      storeId,
+      workspaceId: verified.workspace_id,
+      sellerId: verified.seller_id,
+      triggeredBy: "oauth",
+    });
+    if (!queued.queued) {
+      await syncStoreProductsByService(storeId, verified.workspace_id, verified.seller_id);
+    }
   } catch (error) {
     console.error(`[woocommerce-oauth] Initial sync failed for ${verified.store_url}:`, error);
   }
