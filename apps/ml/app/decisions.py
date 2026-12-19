@@ -36,9 +36,16 @@ _CONFIRM_CRITERIA: dict[str, str] = {
     "unconditional_yes": (
         "Unambiguously confirms or accepts placing/confirming the order as-is with no changes, "
         "discount requests, or conditions (including English, Urdu script, Roman Urdu such as "
-        "'G', 'ji', 'haan', 'ha krdo order confirm', 'bilkul bhej dein', or 👍)."
+        "'G', 'ji', 'haan', 'ha krdo order confirm', 'bilkul bhej dein', 'yeeess', or 👍). "
+        "NEVER choose this for Punjabi/Urdu dismissals like 'jaan de', 'jaan deyi', 'jan de', "
+        "'rehne do', 'rehn de', 'chhoro', 'chhodo', 'chad de', 'chaddo', or 'nahi chahiye'."
     ),
-    "cancel": "Cancels, rejects, or says no to the order.",
+    "cancel": (
+        "Cancels, rejects, drops, or says no to the order. Includes Punjabi/Urdu dismissals "
+        "meaning 'leave it / forget it / let it go': 'jaan de', 'jaan deyi', 'jan de', "
+        "'jan deyi', 'rehne do', 'rehn de', 'chhoro', 'chhodo', 'chad de', 'chaddo', "
+        "'rhnay do', 'nahi chahiye', 'mat karo', 'cancel krdo'."
+    ),
     "modify_or_haggle": (
         "Requests any change to quantity, item, variant, city, address, price, delivery terms, "
         "or asks for a discount."
@@ -98,7 +105,8 @@ class ReplyAudit:
         if self.broke_persona_prob >= AUDIT_FLAG_THRESHOLD:
             found.append(
                 "Speak as the shop's own staff in first person. Never say 'seller', 'AI', 'bot', "
-                "'system', '(haan/nahi)', or all-caps 'HAAN'."
+                "'system', 'summary record', 'order draft', 'draft', '(haan/nahi)', or 'HAAN'. "
+                "Say 'Order note ho gaya hai' instead."
             )
         return found
 
@@ -310,7 +318,8 @@ async def audit_reply(
                     "type": "noul",
                     "instructions": (
                         "Does the draft reply refer to 'seller', 'AI', 'bot', or 'system' in the "
-                        "third person, or use robotic prompts like '(haan/nahi)' or 'HAAN'?"
+                        "third person, use internal phrases like 'summary record', 'order draft', "
+                        "or 'draft', or use robotic prompts like '(haan/nahi)' or 'HAAN'?"
                     ),
                 },
             },

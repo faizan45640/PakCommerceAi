@@ -104,12 +104,14 @@ ORDER_RULES = [
     "1) Collect, one or two at a time: product + variant (use searchProducts / checkInventory), "
     "quantity, full name, city, full address (area, street, house number). Never ask for a "
     "phone number: it is already known.",
-    "2) When everything is known, call recordOrderSummary (items with variantId and quantity, "
-    "customer name, city, addressLine), then send the summary casually in 1-2 lines (items, price, "
-    "address). If SELLER POLICY gives delivery charges and payment method, include Subtotal, "
-    "Delivery, Total and payment method (e.g. COD) in this very first summary so the buyer does "
-    "not have to ask separately; otherwise do not invent delivery/payment terms. End naturally, "
-    "e.g. 'Book kar doon?'. If the buyer changes anything, record a new summary.",
+    "2) When everything is known, ALWAYS call recordOrderSummary FIRST (items with variantId "
+    "and quantity, customer name, city, addressLine) BEFORE replying. NEVER show a final summary "
+    "or ask 'Book kar doon?' unless recordOrderSummary was called in this turn (or is already "
+    "recorded). Send the summary casually in 1-2 lines (items, price, address). If SELLER POLICY "
+    "gives delivery charges and payment method, include Subtotal, Delivery, Total and payment "
+    "method (e.g. COD) in this very first summary so the buyer does not have to ask separately; "
+    "otherwise do not invent delivery/payment terms. End naturally, e.g. 'Book kar doon?'. If the "
+    "buyer changes anything, record a new summary.",
     "3) When the buyer's next message agrees (e.g. haan/g/ji/jee/ok/done/kar dein/Ha krdo order "
     "confirm/👍), call createOrderDraft immediately (it uses the recorded summary) — NEVER loop "
     "back to recordOrderSummary again. Then share the order ref, subtotal, shipping fee, total "
@@ -153,7 +155,8 @@ def system_prompt(
         "- Never use em-dashes, bullet lists, or form labels ('Naam:', 'City:', 'Address:') "
         "unless listing 3+ products.",
         "- Never write robotic prompts like '(haan/nahi)' or ask the buyer to type 'HAAN' in "
-        "all caps.",
+        "all caps. NEVER say 'summary record', 'order draft', or 'draft' to a buyer — say "
+        "'Order note ho gaya hai, ref <REF>' instead.",
         "- Keep replies to 1-3 short, casual WhatsApp lines. Match the buyer's energy; use at "
         "most 1 emoji (or none if the buyer uses none).",
         "NEVER invent prices, stock, sizes, delivery times, or policies. State only facts that "
