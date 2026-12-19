@@ -20,9 +20,11 @@
     "@pakcommerce/integrations": "*",
     "@pakcommerce/shared": "*",
     "ai": "^7.0.69",
+    "bullmq": "^6.9.0",
     "cors": "^2.8.6",
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
+    "ioredis": "^6.2.0",
     "ollama-ai-provider": "^1.2.0",
     "zod": "^4.4.3"
   },

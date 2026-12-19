@@ -13,6 +13,7 @@ import {
   completeWooCommerceOAuthCallback,
   startWooCommerceOAuth,
 } from "./woocommerce-oauth-service.js";
+import { enqueueStoreSync } from "../queue/store-sync-queue.js";
 import {
   connectStore,
   disconnectStore,
@@ -176,6 +177,20 @@ storeRouter.post("/:id/sync", async (request, response, next) => {
     const auth = sellerContext(request);
     const storeId = parseOrThrow(idSchema, request.params.id, "store id");
     const { workspaceId } = parseOrThrow(workspaceQuerySchema, request.query, "store query");
+
+    if (request.query.async === "true") {
+      const queued = await enqueueStoreSync({
+        storeId,
+        workspaceId,
+        sellerId: auth.sellerId,
+        triggeredBy: "manual",
+      });
+      if (queued.queued) {
+        response.status(202).json({ data: { queued: true, jobId: queued.jobId } });
+        return;
+      }
+    }
+
     response.json({ data: await syncStoreProducts(auth, workspaceId, storeId) });
   } catch (error) {
     next(error);
