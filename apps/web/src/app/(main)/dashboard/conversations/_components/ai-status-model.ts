@@ -27,7 +27,6 @@ const TOOL_LABELS: Record<string, string> = {
   getCustomerProfile: "Customer lookup",
   getSchema: "Schema lookup",
   queryDatabase: "Data lookup",
-  getCourierPerformance: "Courier check",
   createDraftOrder: "Draft order",
   mutateDatabase: "Data change",
   updateProductStock: "Stock update",

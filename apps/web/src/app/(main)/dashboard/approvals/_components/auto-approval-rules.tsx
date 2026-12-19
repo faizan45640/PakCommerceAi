@@ -1,63 +1,52 @@
-// auto-approval-rules.tsx
 "use client";
 
-import { ArrowRight, Plus, Pencil, Trash2, ToggleLeft, ToggleRight, Zap } from "lucide-react";
+import * as React from "react";
+import Link from "next/link";
+import { Zap } from "lucide-react";
+import { toast } from "sonner";
 
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Label } from "@/components/ui/label";
+import { Separator } from "@/components/ui/separator";
+import { Switch } from "@/components/ui/switch";
+import { ApiRequestError } from "@/lib/api/api-client";
+import { saveSalesAgentSettings, type SalesAgentSettings } from "@/lib/api/sales-agent";
+import { formatPkr } from "@/lib/currency";
 
-const approvalRules = [
-  {
-    id: 1,
-    name: "Low Value Orders",
-    condition: "Order total < $100",
-    channel: "All Channels",
-    status: "Active",
-    ordersAutoApproved: 1247,
-  },
-  {
-    id: 2,
-    name: "Repeat Customers",
-    condition: "Customer history > 5 orders",
-    channel: "WhatsApp Only",
-    status: "Active",
-    ordersAutoApproved: 892,
-  },
-  {
-    id: 3,
-    name: "Trusted Cities",
-    condition: "Delivery city in [Karachi, Lahore, Islamabad]",
-    channel: "All Channels",
-    status: "Inactive",
-    ordersAutoApproved: 0,
-  },
-  {
-    id: 4,
-    name: "Low Risk Products",
-    condition: "Product category in [Apparel, Accessories]",
-    channel: "WhatsApp Only",
-    status: "Active",
-    ordersAutoApproved: 567,
-  },
-];
-
-function StatusBadge({ status }: { status: string }) {
-  const config = {
-    Active: { className: "bg-green-500/10 border-green-600/50 text-green-700 dark:text-green-300" },
-    Inactive: { className: "bg-gray-500/10 border-gray-600/50 text-gray-700 dark:text-gray-300" },
-  };
-  
-  const { className } = config[status as keyof typeof config] || config.Inactive;
-  
-  return (
-    <Badge variant="secondary" className={`rounded-md px-2.5 py-1 font-medium text-[10px] ${className}`}>
-      {status}
-    </Badge>
-  );
+interface AutoApprovalRulesProps {
+  workspaceId: string;
+  settings: SalesAgentSettings;
+  onSaved: (next: SalesAgentSettings) => void;
 }
 
-export function AutoApprovalRules() {
+export function AutoApprovalRules({ workspaceId, settings, onSaved }: AutoApprovalRulesProps) {
+  const [aiEnabled, setAiEnabled] = React.useState(settings.aiEnabled);
+  const [autoConfirmOrders, setAutoConfirmOrders] = React.useState(settings.autoConfirmOrders);
+  const [saving, setSaving] = React.useState(false);
+
+  const dirty = aiEnabled !== settings.aiEnabled || autoConfirmOrders !== settings.autoConfirmOrders;
+
+  async function handleSave() {
+    if (!dirty || saving) return;
+    setSaving(true);
+    try {
+      const next = await saveSalesAgentSettings({
+        workspaceId,
+        aiEnabled,
+        policyText: settings.policyText,
+        autoConfirmOrders,
+        shippingFee: settings.shippingFee,
+      });
+      onSaved(next);
+      toast.success("AI order rules saved");
+    } catch (err: unknown) {
+      toast.error(err instanceof ApiRequestError ? err.message : "Could not save rules.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
   return (
     <Card>
       <CardHeader>
@@ -65,52 +54,67 @@ export function AutoApprovalRules() {
           <Zap className="size-4 text-muted-foreground" />
           Auto-Approval Rules
         </CardTitle>
-        <CardAction className="flex items-center gap-1">
-          <Button size="sm" variant="outline" className="h-7 gap-1 text-xs">
-            <Plus className="size-3" />
-            Add Rule
-          </Button>
-          <Button size="sm" variant="ghost" className="h-7 text-xs">
-            <ArrowRight className="size-3" />
+        <CardAction>
+          <Button size="sm" className="h-7 text-xs" disabled={!dirty || saving} onClick={() => void handleSave()}>
+            {saving ? "Saving…" : "Save Changes"}
           </Button>
         </CardAction>
       </CardHeader>
-      <CardContent>
-        <div className="space-y-3">
-          {approvalRules.map((rule) => (
-            <div key={rule.id} className="rounded-lg border p-3">
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="font-medium text-sm">{rule.name}</span>
-                    <StatusBadge status={rule.status} />
-                  </div>
-                  <div className="text-xs text-muted-foreground mt-0.5">
-                    <span>Condition: {rule.condition}</span>
-                    <span className="mx-1.5">•</span>
-                    <span>{rule.channel}</span>
-                  </div>
-                  {rule.status === "Active" && (
-                    <div className="text-xs text-muted-foreground mt-1">
-                      Auto-approved {rule.ordersAutoApproved.toLocaleString()} orders
-                    </div>
-                  )}
-                </div>
-                <div className="flex items-center gap-1 shrink-0">
-                  <Button size="icon-sm" variant="ghost" className="h-7 w-7">
-                    {rule.status === "Active" ? <ToggleRight className="size-4 text-green-500" /> : <ToggleLeft className="size-4 text-muted-foreground" />}
-                  </Button>
-                  <Button size="icon-sm" variant="ghost" className="h-7 w-7">
-                    <Pencil className="size-3.5" />
-                  </Button>
-                  <Button size="icon-sm" variant="ghost" className="h-7 w-7 text-destructive">
-                    <Trash2 className="size-3.5" />
-                  </Button>
-                </div>
-              </div>
-            </div>
-          ))}
+      <CardContent className="space-y-4">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <Label htmlFor="approval-auto-confirm" className="text-sm">
+              Auto-confirm orders the buyer confirms twice
+            </Label>
+            <p className="text-muted-foreground text-xs">
+              On: the AI confirms the order and stock is deducted. Off: you approve each AI order on this page before it is confirmed.
+            </p>
+          </div>
+          <Switch
+            id="approval-auto-confirm"
+            checked={autoConfirmOrders}
+            onCheckedChange={setAutoConfirmOrders}
+            disabled={saving}
+          />
         </div>
+
+        <Separator />
+
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <Label htmlFor="approval-ai-enabled" className="text-sm">
+              AI replies on WhatsApp
+            </Label>
+            <p className="text-muted-foreground text-xs">
+              New and reopened conversations are answered by the AI. It hands over to you when unsure.
+            </p>
+          </div>
+          <Switch
+            id="approval-ai-enabled"
+            checked={aiEnabled}
+            onCheckedChange={setAiEnabled}
+            disabled={saving}
+          />
+        </div>
+
+        <Separator />
+
+        <div className="flex items-center justify-between gap-3 text-sm">
+          <div>
+            <div className="font-medium">Delivery charge on AI orders</div>
+            <div className="text-muted-foreground text-xs">
+              {formatPkr(settings.shippingFee.amountMinor)} —{' '}
+              <Link href="/dashboard/conversations" className="underline underline-offset-2">
+                edit in Sales Agent settings
+              </Link>
+            </div>
+          </div>
+        </div>
+
+        <p className="text-muted-foreground text-xs">
+          Per-order rules by value, city, or repeat customer aren&apos;t available yet. These two settings are the
+          only approval controls stored by the API today.
+        </p>
       </CardContent>
     </Card>
   );

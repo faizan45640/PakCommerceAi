@@ -1,5 +1,4 @@
 import type { SellerContext } from "../../middleware/seller-context.js";
-import { getCourierPerformanceTool } from "./read/courier-performance.js";
 import { getSchemaTool } from "./read/get-schema.js";
 import { queryDatabaseTool } from "./read/query-database.js";
 import { getCustomerProfileTool } from "./read/get-customer-profile.js";
@@ -35,7 +34,6 @@ export function createCopilotTools(auth: SellerContext) {
     getCustomerProfile: getCustomerProfileTool(auth),
     getSchema: getSchemaTool(auth),
     queryDatabase: queryDatabaseTool(auth),
-    getCourierPerformance: getCourierPerformanceTool,
 
     // Write side (Universal & Guarded Mutations)
     mutateDatabase: mutateDatabaseTool(auth),

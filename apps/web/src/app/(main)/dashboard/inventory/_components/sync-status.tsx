@@ -1,61 +1,74 @@
-// sync-status.tsx
 "use client";
 
-import { ArrowRight, CheckCircle, Clock, XCircle } from "lucide-react";
+import Link from "next/link";
+import { formatDistanceToNow } from "date-fns";
+import { ArrowRight, Store } from "lucide-react";
+import type { StoreProvider, StoreSummary } from "@pakcommerce/shared";
 
-import { Badge } from "@/components/ui/badge";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { EmptyState } from "@/components/dashboard/empty-state";
+import { StatusBadge, type StatusTone } from "@/components/dashboard/status-badge";
 
-const syncStatusData = [
-  { store: "Main Store", status: "success", lastSync: "2 minutes ago", products: 1245, pending: 0 },
-  { store: "Partner Store A", status: "success", lastSync: "15 minutes ago", products: 876, pending: 3 },
-  { store: "Partner Store B", status: "pending", lastSync: "45 minutes ago", products: 543, pending: 12 },
-  { store: "Partner Store C", status: "failed", lastSync: "2 hours ago", products: 234, pending: 8 },
-  { store: "Marketplace X", status: "success", lastSync: "1 hour ago", products: 189, pending: 0 },
-  { store: "Marketplace Y", status: "pending", lastSync: "3 hours ago", products: 67, pending: 15 },
-];
+const PROVIDER_LABELS: Record<StoreProvider, string> = {
+  shopify: "Shopify",
+  woocommerce: "WooCommerce",
+  mock: "Demo Store",
+};
 
-function SyncStatusBadge({ status }: { status: string }) {
-  const config = {
-    success: { icon: CheckCircle, label: "Synced", className: "text-green-600 dark:text-green-400 border-green-600/50 bg-green-50 dark:bg-green-500/10" },
-    pending: { icon: Clock, label: "Syncing...", className: "text-yellow-600 dark:text-yellow-400 border-yellow-600/50 bg-yellow-50 dark:bg-yellow-500/10" },
-    failed: { icon: XCircle, label: "Failed", className: "text-destructive border-destructive/50 bg-destructive/10" },
-  };
-  
-  const { icon: Icon, label, className } = config[status as keyof typeof config] || config.pending;
-  
+const STATUS_META: Record<StoreSummary["status"], { label: string; tone: StatusTone }> = {
+  connected: { label: "Connected", tone: "success" },
+  error: { label: "Error", tone: "danger" },
+  disconnected: { label: "Disconnected", tone: "neutral" },
+};
+
+export function SyncStatus({ stores }: { stores: StoreSummary[] }) {
   return (
-    <Badge variant="secondary" className={`flex items-center gap-1 rounded-md px-2.5 py-1 font-medium text-[10px] ${className}`}>
-      <Icon className="size-3" />
-      {label}
-    </Badge>
-  );
-}
-
-export function SyncStatus() {
-  return (
-    <Card>
+    <Card className="h-full">
       <CardHeader>
         <CardTitle className="text-sm">Sync Status</CardTitle>
-        <CardAction className="flex items-center gap-1 text-muted-foreground text-xs">
-          Manage Sync <ArrowRight className="size-4" />
+        <CardAction>
+          <Link href="/dashboard/settings" className="flex items-center gap-1 text-muted-foreground text-xs">
+            Manage Sync <ArrowRight className="size-4" />
+          </Link>
         </CardAction>
       </CardHeader>
       <CardContent>
-        <div className="flex flex-col divide-y divide-border">
-          {syncStatusData.map((store) => (
-            <div key={store.store} className="grid grid-cols-[1fr_auto_auto] gap-3 py-3 first:pt-0 last:pb-0 items-center">
-              <div className="flex min-w-0 flex-col gap-0.5">
-                <span className="truncate font-medium text-sm leading-none">{store.store}</span>
-                <span className="text-muted-foreground text-xs leading-none">
-                  {store.products} products · {store.pending > 0 ? `${store.pending} pending` : "all synced"}
-                </span>
-              </div>
-              <span className="text-muted-foreground text-xs whitespace-nowrap">{store.lastSync}</span>
-              <SyncStatusBadge status={store.status} />
-            </div>
-          ))}
-        </div>
+        {stores.length === 0 ? (
+          <EmptyState
+            icon={<Store className="size-5" />}
+            title="No stores connected yet"
+            description="Connect Shopify or WooCommerce in Settings to sync products and orders."
+            action={
+              <Link href="/dashboard/settings" className="text-primary text-sm underline underline-offset-2">
+                Go to Settings
+              </Link>
+            }
+            className="py-10"
+          />
+        ) : (
+          <div className="flex flex-col divide-y divide-border">
+            {stores.map((store) => {
+              const status = STATUS_META[store.status];
+              return (
+                <div key={store.id} className="grid grid-cols-[1fr_auto] gap-3 py-3 first:pt-0 last:pb-0">
+                  <div className="flex min-w-0 flex-col gap-0.5">
+                    <span className="truncate font-medium text-sm leading-none">{store.name}</span>
+                    <span className="text-muted-foreground text-xs leading-snug">
+                      {PROVIDER_LABELS[store.provider]} · {store.productCount.toLocaleString()} products ·{" "}
+                      {store.lastSyncedAt
+                        ? `synced ${formatDistanceToNow(new Date(store.lastSyncedAt), { addSuffix: true })}`
+                        : "never synced"}
+                    </span>
+                    {store.status === "error" && store.lastSyncError ? (
+                      <span className="truncate text-destructive text-xs">{store.lastSyncError}</span>
+                    ) : null}
+                  </div>
+                  <StatusBadge label={status.label} tone={status.tone} className="self-start" />
+                </div>
+              );
+            })}
+          </div>
+        )}
       </CardContent>
     </Card>
   );

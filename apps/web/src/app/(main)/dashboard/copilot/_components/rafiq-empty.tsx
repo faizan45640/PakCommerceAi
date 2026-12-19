@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { Package, PackageSearch, TrendingUp, Truck } from "lucide-react";
+import { Package, PackageSearch, TrendingUp, Users } from "lucide-react";
 
 import { RafiqComposer } from "./rafiq-composer";
 
@@ -13,9 +13,9 @@ export const RAFIQ_SUGGESTIONS = [
     prompt: "Show my 5 most expensive products and how many pieces I have left.",
   },
   {
-    icon: Truck,
-    label: "Lahore & Karachi couriers",
-    prompt: "How are deliveries going in Lahore and Karachi?",
+    icon: Users,
+    label: "Repeat customers",
+    prompt: "Which customers have ordered from me more than once?",
   },
   {
     icon: PackageSearch,
@@ -53,7 +53,7 @@ export function RafiqEmpty({
           Hello. What should we check?
         </h1>
         <p className="mt-1.5 max-w-md text-center text-sm text-muted-foreground">
-          Stock, prices, and couriers — from your real shop. Nothing changes until you say yes.
+          Stock, prices, and orders — from your real shop. Nothing changes until you say yes.
         </p>
 
         <div className="mt-5 w-full">

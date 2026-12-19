@@ -90,13 +90,23 @@ function migrationTables(): Set<string> {
  * `ai_tool_calls` is the tool audit log: written by the server, not shop data.
  * `sales_agent_settings` holds the buyer-facing agent's switch and policy text:
  * the copilot must not rewrite what the agent may promise buyers.
+ * Store-connector tables are operational: `connected_stores` holds encrypted
+ * credentials and sync metadata, while the OAuth-state, webhook-event,
+ * sync-log, and external-link tables exist only for the sync engine. Sellers
+ * read store data through the stores API, never through copilot SQL.
  */
 const NOT_EXPOSED_TABLES = new Set([
   "ai_tool_calls",
+  "connected_stores",
   "copilot_chats",
   "conversations",
   "messages",
+  "product_external_links",
   "sales_agent_settings",
+  "shopify_oauth_states",
+  "store_sync_logs",
+  "webhook_events",
+  "woocommerce_oauth_states",
 ]);
 
 describe("SCHEMA_DOCUMENT", () => {

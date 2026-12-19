@@ -1,70 +1,74 @@
-// low-stock-alerts.tsx
 "use client";
 
-import { AlertTriangle, ArrowRight, PackageOpen } from "lucide-react";
+import Link from "next/link";
+import { AlertTriangle, ArrowRight } from "lucide-react";
+import type { ProductListItem } from "@pakcommerce/shared";
 
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { EmptyState } from "@/components/dashboard/empty-state";
+import { StatusBadge } from "@/components/dashboard/status-badge";
 
-const lowStockItems = [
-  { product: "Jacket - M", sku: "JK-M-004", store: "Main Store", stock: 4, threshold: 10, channel: "Online" },
-  { product: "Sneakers - 10", sku: "SN-10-003", store: "Partner Store B", stock: 3, threshold: 15, channel: "Retail" },
-  { product: "Jeans - 32", sku: "JN-32-002", store: "Partner Store A", stock: 8, threshold: 12, channel: "Online" },
-  { product: "Scarf - Red", sku: "SC-R-006", store: "Main Store", stock: 2, threshold: 5, channel: "Retail" },
-  { product: "T-Shirt - XL", sku: "TS-XL-007", store: "Partner Store C", stock: 7, threshold: 10, channel: "Both" },
-];
-
-function StockLevelBar({ stock, threshold }: { stock: number; threshold: number }) {
-  const percentage = Math.min((stock / threshold) * 100, 100);
-  const color = percentage < 30 ? "bg-destructive" : percentage < 60 ? "bg-yellow-500" : "bg-green-500";
-  
-  return (
-    <div className="flex items-center gap-2">
-      <div className="h-1.5 w-16 overflow-hidden rounded-full bg-muted">
-        <div className={`h-full ${color}`} style={{ width: `${percentage}%` }} />
-      </div>
-      <span className="text-xs font-medium">{stock} / {threshold}</span>
-    </div>
-  );
+interface LowStockAlertsProps {
+  items: ProductListItem[];
+  total: number;
 }
 
-export function LowStockAlerts() {
+export function LowStockAlerts({ items, total }: LowStockAlertsProps) {
   return (
-    <Card>
+    <Card className="h-full">
       <CardHeader>
         <CardTitle className="flex items-center gap-2 text-sm">
           <AlertTriangle className="size-4 text-yellow-500" />
           Low Stock Alerts
         </CardTitle>
-        <CardAction className="flex items-center gap-1 text-muted-foreground text-xs">
-          View All <ArrowRight className="size-4" />
+        <CardAction>
+          <Link href="/dashboard/products" className="flex items-center gap-1 text-muted-foreground text-xs">
+            View Products <ArrowRight className="size-4" />
+          </Link>
         </CardAction>
       </CardHeader>
       <CardContent className="space-y-4">
-        {lowStockItems.map((item) => (
-          <div key={`${item.sku}-${item.store}`} className="flex flex-col gap-1.5 border-b pb-3 last:border-0 last:pb-0">
-            <div className="flex items-start justify-between">
-              <div className="flex flex-col gap-0.5">
-                <span className="font-medium text-sm leading-none">{item.product}</span>
-                <Badge variant="outline" className="w-fit text-[10px] font-mono">{item.sku}</Badge>
+        {items.length === 0 ? (
+          <EmptyState
+            title="All stocked up"
+            description="No products are low or out of stock right now."
+            className="py-10"
+          />
+        ) : (
+          <>
+            {items.map((item) => (
+              <div
+                key={item.id}
+                className="flex items-start justify-between gap-3 border-b pb-3 last:border-0 last:pb-0"
+              >
+                <div className="flex min-w-0 flex-col gap-1">
+                  <Link
+                    href={`/dashboard/products/${item.id}`}
+                    className="truncate font-medium text-sm leading-none hover:underline"
+                  >
+                    {item.title}
+                  </Link>
+                  <span className="text-muted-foreground text-xs">
+                    {item.variantCount} variant{item.variantCount === 1 ? "" : "s"}
+                  </span>
+                </div>
+                <StatusBadge
+                  label={item.inventoryState === "out_of_stock" ? "Out of stock" : "Low stock"}
+                  tone={item.inventoryState === "out_of_stock" ? "danger" : "warning"}
+                />
               </div>
-              <Badge variant="secondary" className="rounded-md px-2.5 py-1 text-[10px]">
-                {item.channel}
-              </Badge>
-            </div>
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <PackageOpen className="size-3 text-muted-foreground" />
-                <span className="text-xs text-muted-foreground">{item.store}</span>
-              </div>
-              <StockLevelBar stock={item.stock} threshold={item.threshold} />
-            </div>
-          </div>
-        ))}
-        <Button variant="outline" size="sm" className="w-full text-xs">
-          Reorder All Low Stock Items
-        </Button>
+            ))}
+            {total > items.length ? (
+              <p className="text-muted-foreground text-xs">
+                Showing {items.length} of {total.toLocaleString()} low or out-of-stock products.
+              </p>
+            ) : null}
+            <Button asChild variant="outline" size="sm" className="w-full text-xs">
+              <Link href="/dashboard/products">Open Products</Link>
+            </Button>
+          </>
+        )}
       </CardContent>
     </Card>
   );

@@ -1,69 +1,45 @@
-// draft-orders-queue.tsx
 "use client";
 
-import { ArrowRight, CheckCircle, Clock, Edit, XCircle } from "lucide-react";
+import * as React from "react";
+import Link from "next/link";
+import { formatDistanceToNow } from "date-fns";
+import { ArrowRight, CheckCircle, Clock, User } from "lucide-react";
+import type { OrderListItemWithAi } from "@/lib/api/orders";
+import { toast } from "sonner";
 
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { EmptyState } from "@/components/dashboard/empty-state";
+import { ApiRequestError } from "@/lib/api/api-client";
+import { transitionOrder } from "@/lib/api/orders";
+import { formatPkr } from "@/lib/currency";
 
-const draftOrders = [
-  {
-    id: "DRAFT-2024-0042",
-    customer: "Priya Patel",
-    product: "Premium T-Shirt - L",
-    quantity: 2,
-    amount: 124.50,
-    channel: "WhatsApp",
-    time: "5 mins ago",
-    confidence: 92,
-  },
-  {
-    id: "DRAFT-2024-0041",
-    customer: "Alex Turner",
-    product: "Running Sneakers - 10",
-    quantity: 1,
-    amount: 89.99,
-    channel: "WhatsApp",
-    time: "12 mins ago",
-    confidence: 78,
-  },
-  {
-    id: "DRAFT-2024-0040",
-    customer: "Maria Garcia",
-    product: "Winter Jacket - M",
-    quantity: 3,
-    amount: 256.75,
-    channel: "Instagram",
-    time: "25 mins ago",
-    confidence: 65,
-  },
-  {
-    id: "DRAFT-2024-0039",
-    customer: "Tom Harris",
-    product: "Slim Fit Jeans - 32",
-    quantity: 4,
-    amount: 312.00,
-    channel: "WhatsApp",
-    time: "1 hour ago",
-    confidence: 88,
-  },
-];
+import { OrderChannelBadge, shortOrderId } from "../../orders/_components/order-badges";
 
-function ConfidenceIndicator({ confidence }: { confidence: number }) {
-  const color = confidence >= 80 ? "bg-green-500" : confidence >= 60 ? "bg-yellow-500" : "bg-destructive";
-  
-  return (
-    <div className="flex items-center gap-1.5">
-      <div className="h-1.5 w-12 rounded-full bg-muted overflow-hidden">
-        <div className={`h-full ${color}`} style={{ width: `${confidence}%` }} />
-      </div>
-      <span className="text-xs font-medium">{confidence}%</span>
-    </div>
-  );
+interface DraftOrdersQueueProps {
+  workspaceId: string;
+  orders: OrderListItemWithAi[];
+  total: number;
+  onChanged: () => void;
 }
 
-export function DraftOrdersQueue() {
+export function DraftOrdersQueue({ workspaceId, orders, total, onChanged }: DraftOrdersQueueProps) {
+  const [busyId, setBusyId] = React.useState<string | null>(null);
+
+  async function transition(orderId: string, toStatus: "confirmed" | "cancelled") {
+    if (busyId) return;
+    setBusyId(orderId);
+    try {
+      await transitionOrder(workspaceId, orderId, toStatus);
+      toast.success(toStatus === "confirmed" ? "Order approved and confirmed" : "Draft order cancelled");
+      onChanged();
+    } catch (err: unknown) {
+      toast.error(err instanceof ApiRequestError ? err.message : "Could not update the order.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   return (
     <Card>
       <CardHeader>
@@ -71,59 +47,83 @@ export function DraftOrdersQueue() {
           <Clock className="size-4 text-muted-foreground" />
           Draft Orders Awaiting Approval
         </CardTitle>
-        <CardAction className="flex items-center gap-1 text-muted-foreground text-xs">
-          View All <ArrowRight className="size-4" />
+        <CardAction>
+          <Link href="/dashboard/orders" className="flex items-center gap-1 text-muted-foreground text-xs">
+            View All <ArrowRight className="size-4" />
+          </Link>
         </CardAction>
       </CardHeader>
       <CardContent className="space-y-4">
-        <div className="flex items-center justify-between text-xs text-muted-foreground">
-          <span>{draftOrders.length} orders need review</span>
-          <span className="flex items-center gap-1">
-            <Clock className="size-3" />
-            Sorted by oldest first
-          </span>
-        </div>
-
-        <div className="flex flex-col divide-y divide-border">
-          {draftOrders.map((order) => (
-            <div key={order.id} className="py-3 first:pt-0 last:pb-0">
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="font-medium text-sm">{order.id}</span>
-                    <Badge variant="outline" className="text-[10px] font-mono">
-                      {order.channel}
-                    </Badge>
-                  </div>
-                  <div className="flex items-center gap-2 text-xs text-muted-foreground mt-0.5">
-                    <span>{order.customer}</span>
-                    <span>•</span>
-                    <span>{order.quantity}x {order.product}</span>
-                    <span>•</span>
-                    <span>{order.time}</span>
-                  </div>
-                </div>
-                <div className="text-right">
-                  <div className="font-semibold text-sm">${order.amount.toFixed(2)}</div>
-                  <ConfidenceIndicator confidence={order.confidence} />
-                </div>
-              </div>
-              <div className="mt-2 flex gap-2">
-                <Button size="sm" className="h-7 text-xs flex-1">
-                  <CheckCircle className="size-3 mr-1" />
-                  Approve
-                </Button>
-                <Button size="sm" variant="outline" className="h-7 text-xs flex-1">
-                  <Edit className="size-3 mr-1" />
-                  Edit
-                </Button>
-                <Button size="sm" variant="destructive" className="h-7 text-xs">
-                  <XCircle className="size-3" />
-                </Button>
-              </div>
+        {orders.length === 0 ? (
+          <EmptyState
+            icon={<CheckCircle className="size-5" />}
+            title="No draft orders waiting for approval"
+            description="AI draft orders and manual drafts appear here until you confirm or cancel them."
+            className="py-10"
+          />
+        ) : (
+          <>
+            <div className="flex items-center justify-between text-xs text-muted-foreground">
+              <span>{total.toLocaleString()} order{total === 1 ? "" : "s"} need review</span>
+              <span className="flex items-center gap-1">
+                <Clock className="size-3" />
+                Newest first
+              </span>
             </div>
-          ))}
-        </div>
+
+            <div className="flex flex-col divide-y divide-border">
+              {orders.map((order) => {
+                const busy = busyId === order.id;
+                return (
+                  <div key={order.id} className="py-3 first:pt-0 last:pb-0">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="font-medium text-sm">{shortOrderId(order.id)}</span>
+                          <OrderChannelBadge channel={order.channel} />
+                        </div>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-2 text-muted-foreground text-xs">
+                          <User className="size-3" />
+                          <span>{order.customerName}</span>
+                          <span>•</span>
+                          <span>{order.customerCity}</span>
+                          <span>•</span>
+                          <span>{order.itemCount} item{order.itemCount === 1 ? "" : "s"}</span>
+                          <span>•</span>
+                          <span>{formatDistanceToNow(new Date(order.createdAt), { addSuffix: true })}</span>
+                        </div>
+                      </div>
+                      <div className="text-right font-semibold text-sm">{formatPkr(order.total.amountMinor)}</div>
+                    </div>
+                    <div className="mt-2 flex gap-2">
+                      <Button
+                        size="sm"
+                        className="h-7 flex-1 text-xs"
+                        disabled={busy}
+                        onClick={() => void transition(order.id, "confirmed")}
+                      >
+                        <CheckCircle className="size-3" />
+                        {busy ? "Saving…" : "Approve"}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 flex-1 text-xs"
+                        disabled={busy}
+                        onClick={() => void transition(order.id, "cancelled")}
+                      >
+                        Cancel
+                      </Button>
+                      <Button asChild size="sm" variant="outline" className="h-7 text-xs">
+                        <Link href={`/dashboard/orders/${order.id}`}>Review</Link>
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </>
+        )}
       </CardContent>
     </Card>
   );

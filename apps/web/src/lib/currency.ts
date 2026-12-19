@@ -24,3 +24,18 @@ export function pkrToPaisa(rupees: number): number {
 export function paisaToPkr(amountMinor: number): number {
   return amountMinor / 100;
 }
+
+/**
+ * Compact PKR formatting for dense widgets and chart axes.
+ * Example: 250000 -> "Rs. 2.5K"
+ */
+export function formatPkrCompact(amountMinor: number): string {
+  const rupees = amountMinor / 100;
+  if (Math.abs(rupees) >= 1_000_000) {
+    return `Rs. ${(rupees / 1_000_000).toFixed(1)}M`;
+  }
+  if (Math.abs(rupees) >= 1_000) {
+    return `Rs. ${(rupees / 1_000).toFixed(1)}K`;
+  }
+  return formatPkr(amountMinor);
+}
