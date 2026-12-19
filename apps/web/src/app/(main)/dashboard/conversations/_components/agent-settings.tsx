@@ -29,7 +29,7 @@ import {
 export function AgentSettings() {
   const [workspaceId, setWorkspaceId] = React.useState<string | null>(null);
   const [aiEnabled, setAiEnabled] = React.useState(false);
-  const [autoConfirm, setAutoConfirm] = React.useState(true);
+  const [autoConfirm, setAutoConfirm] = React.useState(false);
   const [shippingRs, setShippingRs] = React.useState("0");
 
   const [policyMode, setPolicyMode] = React.useState<"builder" | "raw">("builder");
@@ -39,7 +39,7 @@ export function AgentSettings() {
   const [saved, setSaved] = React.useState({
     aiEnabled: false,
     policyText: "",
-    autoConfirmOrders: true,
+    autoConfirmOrders: false,
     shippingMinor: 0,
   });
   const [loading, setLoading] = React.useState(true);
@@ -69,7 +69,7 @@ export function AgentSettings() {
   function applySaved(settings: SalesAgentSettings) {
     const nextShipping = minorToRupeesInput(settings.shippingFee?.amountMinor ?? 0);
     setAiEnabled(settings.aiEnabled);
-    setAutoConfirm(settings.autoConfirmOrders ?? true);
+    setAutoConfirm(settings.autoConfirmOrders ?? false);
     setShippingRs(nextShipping);
 
     const parsed = parsePolicyText(settings.policyText);
@@ -85,7 +85,7 @@ export function AgentSettings() {
     setSaved({
       aiEnabled: settings.aiEnabled,
       policyText: settings.policyText,
-      autoConfirmOrders: settings.autoConfirmOrders ?? true,
+      autoConfirmOrders: settings.autoConfirmOrders ?? false,
       shippingMinor: settings.shippingFee?.amountMinor ?? 0,
     });
   }
@@ -207,7 +207,7 @@ export function AgentSettings() {
                   Auto-confirm orders
                 </Label>
                 <p className="text-muted-foreground text-xs">
-                  Confirm after buyer&apos;s 2nd yes; off = you approve.
+                  Default off: queues orders for your approval before stock is deducted.
                 </p>
               </div>
               <Switch

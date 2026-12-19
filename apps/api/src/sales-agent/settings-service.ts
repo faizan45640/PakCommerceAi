@@ -16,7 +16,9 @@ import type { SellerContext } from "../middleware/seller-context.js";
 export const DEFAULT_SETTINGS = { aiEnabled: false, policyText: "" } as const;
 
 /** What a workspace without a settings row gets for the order fields. */
-export const DEFAULT_ORDER_SETTINGS = { autoConfirmOrders: true, shippingFeeMinor: 0 } as const;
+// Strict UC-06 / DD-04 / SEC-04 default: AI creates drafts and queues them for seller approval
+// without deducting stock. A seller may opt in to auto-confirm explicitly in Settings.
+export const DEFAULT_ORDER_SETTINGS = { autoConfirmOrders: false, shippingFeeMinor: 0 } as const;
 
 const SETTINGS_COLUMNS = "ai_enabled, policy_text, auto_confirm_orders, shipping_fee_minor";
 
