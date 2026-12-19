@@ -4,6 +4,8 @@ import {
   parsePriceToMinor,
   StoreConnectorError,
   stripHtml,
+  type InventoryUpdateInput,
+  type InventoryUpdateResult,
   type NormalizedExternalProduct,
   type StoreConnectionInfo,
   type StoreConnector,
@@ -195,5 +197,43 @@ export class WooCommerceStoreConnector implements StoreConnector {
         trackInventory,
       },
     ];
+  }
+
+  async updateInventory(input: InventoryUpdateInput): Promise<InventoryUpdateResult> {
+    const isVariation =
+      Boolean(input.externalVariantId) && input.externalVariantId !== input.externalProductId;
+    const path = isVariation
+      ? `/products/${encodeURIComponent(input.externalProductId)}/variations/${encodeURIComponent(input.externalVariantId)}`
+      : `/products/${encodeURIComponent(input.externalProductId)}`;
+
+    const response = await this.fetchImpl(this.endpoint(path), {
+      method: "PUT",
+      headers: {
+        Authorization: this.authHeader,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({
+        manage_stock: true,
+        stock_quantity: Math.max(0, Math.round(input.quantity)),
+      }),
+      signal: AbortSignal.timeout(15_000),
+    });
+
+    if (response.status === 401 || response.status === 403) {
+      throw new StoreConnectorError(
+        "WooCommerce rejected the inventory update (check Write permission).",
+        "auth_failed",
+        response.status,
+      );
+    }
+    if (!response.ok) {
+      throw new StoreConnectorError(
+        `WooCommerce inventory update failed (${response.status}).`,
+        "invalid_response",
+        response.status,
+      );
+    }
+    return {};
   }
 }

@@ -100,4 +100,8 @@ export class MockStoreConnector implements StoreConnector {
       variants: product.variants.map((variant) => ({ ...variant })),
     }));
   }
+
+  async updateInventory(): Promise<{ externalLocationId?: string | null }> {
+    return {};
+  }
 }

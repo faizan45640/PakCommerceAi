@@ -9,6 +9,8 @@ import {
   parsePriceToMinor,
   StoreConnectorError,
   stripHtml,
+  type InventoryUpdateInput,
+  type InventoryUpdateResult,
   type NormalizedExternalProduct,
   type StoreConnectionInfo,
   type StoreConnector,
@@ -229,5 +231,64 @@ export class ShopifyStoreConnector implements StoreConnector {
     }
 
     return results;
+  }
+
+  private async requestJson(url: string, init: RequestInit): Promise<Response> {
+    await this.ensureFreshToken();
+    const response = await this.fetchImpl(url, {
+      ...init,
+      headers: {
+        "X-Shopify-Access-Token": this.credentials.accessToken,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        ...init.headers,
+      },
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (response.status === 401 || response.status === 403) {
+      throw new StoreConnectorError("Shopify rejected the access token.", "auth_failed", response.status);
+    }
+    if (response.status === 429) {
+      throw new StoreConnectorError("Shopify rate limit hit. Please try again shortly.", "rate_limited", 429);
+    }
+    if (!response.ok) {
+      throw new StoreConnectorError(
+        `Shopify inventory update failed (${response.status}).`,
+        "invalid_response",
+        response.status,
+      );
+    }
+    return response;
+  }
+
+  async updateInventory(input: InventoryUpdateInput): Promise<InventoryUpdateResult> {
+    if (!input.externalInventoryItemId) {
+      throw new StoreConnectorError(
+        "Missing Shopify inventory item ID — click Sync now on the store first.",
+        "invalid_response",
+      );
+    }
+
+    let locationId = input.externalLocationId ?? null;
+    if (!locationId) {
+      const locRes = await this.request(this.endpoint("/locations.json?limit=1"));
+      const locData = (await locRes.json()) as { locations?: Array<{ id: number | string }> };
+      const first = locData.locations?.[0]?.id;
+      if (first === undefined) {
+        throw new StoreConnectorError("No Shopify location found for inventory sync.", "invalid_response");
+      }
+      locationId = String(first);
+    }
+
+    await this.requestJson(this.endpoint("/inventory_levels/set.json"), {
+      method: "POST",
+      body: JSON.stringify({
+        location_id: Number(locationId) || locationId,
+        inventory_item_id: Number(input.externalInventoryItemId) || input.externalInventoryItemId,
+        available: Math.max(0, Math.round(input.quantity)),
+      }),
+    });
+
+    return { externalLocationId: locationId };
   }
 }

@@ -1,9 +1,12 @@
 import type {
   ApiDataResponse,
   ConnectStoreInput,
+  CreateSyncGroupInput,
   ShopifyInstallResponse,
   StoreImportSummary,
   StoreSummary,
+  SyncGroup,
+  SyncGroupPushResult,
   SyncLog,
   WooCommerceInstallResponse,
 } from "@pakcommerce/shared";
@@ -71,4 +74,32 @@ export async function fetchSyncLogs(workspaceId: string, storeId?: string): Prom
 export async function disconnectStore(workspaceId: string, storeId: string): Promise<void> {
   const query = new URLSearchParams({ workspaceId }).toString();
   await apiFetch(`/api/v1/stores/${encodeURIComponent(storeId)}?${query}`, { method: "DELETE" });
+}
+
+export async function fetchSyncGroups(workspaceId: string): Promise<SyncGroup[]> {
+  const query = new URLSearchParams({ workspaceId }).toString();
+  const response = await apiFetch<ApiDataResponse<SyncGroup[]>>(`/api/v1/stores/sync-groups?${query}`);
+  return response.data;
+}
+
+export async function createSyncGroup(input: CreateSyncGroupInput): Promise<SyncGroup> {
+  const response = await apiFetch<ApiDataResponse<SyncGroup>>("/api/v1/stores/sync-groups", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+  return response.data;
+}
+
+export async function pushSyncGroup(workspaceId: string, groupId: string): Promise<SyncGroupPushResult> {
+  const query = new URLSearchParams({ workspaceId }).toString();
+  const response = await apiFetch<ApiDataResponse<SyncGroupPushResult>>(
+    `/api/v1/stores/sync-groups/${encodeURIComponent(groupId)}/push?${query}`,
+    { method: "POST" },
+  );
+  return response.data;
+}
+
+export async function deleteSyncGroup(workspaceId: string, groupId: string): Promise<void> {
+  const query = new URLSearchParams({ workspaceId }).toString();
+  await apiFetch(`/api/v1/stores/sync-groups/${encodeURIComponent(groupId)}?${query}`, { method: "DELETE" });
 }

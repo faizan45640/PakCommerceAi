@@ -33,10 +33,23 @@ export interface StoreConnectionInfo {
   currency: string | null;
 }
 
+export interface InventoryUpdateInput {
+  externalProductId: string;
+  externalVariantId: string;
+  externalInventoryItemId?: string | null;
+  externalLocationId?: string | null;
+  quantity: number;
+}
+
+export interface InventoryUpdateResult {
+  externalLocationId?: string | null;
+}
+
 export interface StoreConnector {
   readonly provider: StoreProvider;
   verifyConnection(): Promise<StoreConnectionInfo>;
   fetchProducts(options?: { limit?: number }): Promise<NormalizedExternalProduct[]>;
+  updateInventory(input: InventoryUpdateInput): Promise<InventoryUpdateResult>;
 }
 
 export type StoreCredentials =
