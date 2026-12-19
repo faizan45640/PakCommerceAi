@@ -15,9 +15,9 @@ This repository is **early-stage**. The target system describes the **complete o
 | | |
 |---|---|
 | **Proposal** | The 20-week target. Aspirational. |
-| **This codebase** | Catalogue, orders, Customer 360, the seller copilot (Rafiq) and the WhatsApp Sales Agent (inbox, takeover, AI replies, AI orders with double confirmation) are in. Store sync, RAG, voice notes and the COD model are not. |
-| **Built so far** | Supabase Auth, workspace/product/inventory/order/customer schema, product CRUD, inventory adjustments, draft/manual orders, confirm-with-stock deduction, a streaming Business Copilot with guarded writes, Customer 360, the WhatsApp inbox (Meta / Twilio / simulator), the Python LangGraph sales agent with a shared tool registry and audit log, and AI-placed orders with seller approval. |
-| **Not started** | Store connectors, sync engine, RAG, voice notes, ML/COD risk model, real courier scoring, ship/return flows, `apps/ml` deployment. |
+| **This codebase** | Catalogue, orders, Customer 360, the seller copilot (Rafiq), and the WhatsApp Sales Agent (inbox, takeover, AI replies via Meta / Twilio / WAHA / simulator, AI orders with double confirmation) are in. Store sync, RAG, voice notes, and the COD model are not. |
+| **Built so far** | Supabase Auth, 18-table workspace/catalogue/inventory/order/customer/conversation/agent schema, product & category CRUD, inventory adjustments, draft/manual orders, confirm-with-stock deduction, a streaming Business Copilot with guarded writes, Customer 360, the WhatsApp inbox (Meta / Twilio / WAHA / simulator), the Python LangGraph sales agent (`apps/ml`) with a shared tool registry and audit log, AI-placed orders with double confirmation + seller approval, and a public `/privacy` page. |
+| **Not started** | Store connectors, sync engine, RAG (`pgvector`), voice-note STT, ML/COD risk model, real courier scoring, ship/return flows, `apps/ml` deployment. |
 
 When a document describes a feature, check the status table below before assuming it exists.
 
@@ -29,21 +29,23 @@ When a document describes a feature, check the status table below before assumin
 
 | Workspace | Package | State | What is actually there |
 |---|---|---|---|
-| `apps/web` | `@pakcommerce/web` | 🟡 **Partial** | Next.js 16 App Router. Login and register use Supabase Auth. The copilot, products, and orders (list, detail with confirm/cancel, and a manual order form with product picker) pages call the API. Orders overview widgets, inventory, logistics, conversations, approvals, and analytics still render **mock data**. Customers (searchable list with status tags, and a Customer 360 profile with order history, timeline and notes) call the API too. |
-| `apps/api` | `@pakcommerce/api` | 🟡 **Partial** | Express 5. Product CRUD, inventory adjustments, orders (draft + confirm/cancel), customers (list, profile, notes, compact context for the Sales Agent), and streaming copilot chat with a customer profile tool — all behind bearer-token auth. Seller scoping is enforced by RLS. See [`docs/api.md`](docs/api.md). |
-| `apps/ml` | `@pakcommerce/ml` | ⚪ **Not scaffolded** | Config only (ruff, pytest, Python pin). No FastAPI app, no model. Runtime deps are commented out. |
-| `packages/shared` | `@pakcommerce/shared` | 🟢 **In use** | Zod contracts for products, workspaces, inventory, orders, customers, categories, and API envelopes. `apps/api` validates requests with them. `apps/web` uses the error envelope in its API client. |
+| `apps/web` | `@pakcommerce/web` | 🟡 **Partial** | Next.js 16 App Router. Login and register use Supabase Auth; `/privacy` is public. **API-wired:** copilot, products (+ categories), orders table/detail/manual form, customers (list + 360 profile + notes), and the WhatsApp inbox (list, thread, customer panel, AI status strip, order approval, agent settings). **Still mock data:** orders overview widgets, inventory, approvals, logistics & courier, analytics, and settings. |
+| `apps/api` | `@pakcommerce/api` | 🟡 **Partial** | Express 5. Product & category CRUD, inventory adjustments/movements, orders (draft + confirm/cancel), customers (list, profile, notes, agent context), conversations (inbox, read, state transitions, mock inbound, order approval), sales-agent settings, streaming copilot chat, shared tool registry + `/api/v1/agent/*` service-to-service surface, and WhatsApp adapters (`meta`, `twilio`, `waha`, `simulator`). Seller scoping is enforced by RLS. See [`docs/api.md`](docs/api.md). |
+| `apps/ml` | `@pakcommerce/ml` | 🟡 **Agent built** | FastAPI + LangGraph WhatsApp Sales Agent (`app/main.py`, `app/graph.py`, `app/intents.py`, `app/orders.py`, Postgres checkpointer) calling Express tools over HTTP. **No COD risk model, RAG, or courier scoring yet.** See [`apps/ml/README.md`](apps/ml/README.md). |
+| `packages/shared` | `@pakcommerce/shared` | 🟢 **In use** | Zod contracts for products, categories, workspaces, inventory, orders, customers, conversations, and API envelopes. Used by `apps/api` and `apps/web`. |
 | `packages/integrations` | `@pakcommerce/integrations` | 🟢 **Working** | Supabase client/admin factories + generated DB types. Used by both web and api. |
 | `packages/ai` | `@pakcommerce/ai` | ⚪ **Empty stub** | Placeholder scripts only. |
 
 ### Database
 
-Fourteen tables: `profiles`, `seller_profiles`, `workspaces`, `products`, `product_variants`,
+Eighteen tables: `profiles`, `seller_profiles`, `workspaces`, `products`, `product_variants`,
 `product_images`, `categories`, `copilot_chats`, `stock_movements`, `orders`,
-`order_items`, `order_status_history`, `customers`, `customer_notes`.
-Ten enums: `seller_verification_status`, `workspace_status`, `product_status`,
+`order_items`, `order_status_history`, `customers`, `customer_notes`, `conversations`,
+`messages`, `ai_tool_calls`, `sales_agent_settings`.
+Fourteen enums: `seller_verification_status`, `workspace_status`, `product_status`,
 `product_variant_status`, `inventory_state`, `stock_movement_reason`, `order_status`,
-`order_channel`, `order_payment_method`, `customer_note_kind`.
+`order_channel`, `order_payment_method`, `customer_note_kind`, `conversation_state`,
+`message_direction`, `message_sender`, `message_status`.
 Three views: `product_list_view`, `inventory`, `customer_summary`.
 
 Stock lives on `product_variants` (on hand, reserved, threshold). `inventory` is a read-only
@@ -56,7 +58,9 @@ Draft/manual orders land through `POST /api/v1/orders`; confirmation deducts sto
 `POST /api/v1/orders/:id/transition` (`transition_order_status` + `sale` movements).
 Every order is linked to a customer by a database trigger, keyed on the normalised phone
 (`normalize_phone`), and `customer_summary` computes lifetime spend and order counts from
-orders. Ship/return, conversations, and couriers **do not exist yet**.
+orders. WhatsApp conversations, messages, sales-agent settings, AI-placed orders
+(`created_via = 'whatsapp_ai'`), and `ai_tool_calls` audit logs are all modelled.
+Ship/return, store sync, and couriers **do not exist yet**.
 
 ✅ The schema is reproducible from source. `supabase/migrations/` holds every change and
 `npx supabase db reset` rebuilds the whole database on an empty Postgres. Migrations are
@@ -73,9 +77,9 @@ by remembering a `where` clause on each query.
 ├── apps/
 │   ├── web/                    # Next.js 16 seller dashboard (port 3000)
 │   ├── api/                    # Express 5 backend (port 4000)
-│   └── ml/                     # Python FastAPI ML service (not scaffolded)
+│   └── ml/                     # Python FastAPI + LangGraph sales agent (port 8000; ML models not started)
 ├── packages/
-│   ├── shared/                 # Zod domain contracts (products, workspaces, inventory, orders, customers, categories)
+│   ├── shared/                 # Zod domain contracts (products, categories, workspaces, inventory, orders, customers, conversations)
 │   ├── integrations/           # Supabase clients + generated DB types
 │   └── ai/                     # AI/agent code (empty)
 ├── supabase/
@@ -104,12 +108,14 @@ by remembering a `where` clause on each query.
 | Backend | Node 22, Express 5.2.1, `tsx` for dev |
 | Database / Auth | Supabase (PostgreSQL), `@supabase/ssr` |
 | Validation | Zod 4 |
-| ML | Python 3.12, ruff, pytest — *scikit-learn / FastAPI not yet added* |
+| ML / Sales Agent | Python 3.12, FastAPI, LangGraph, `langgraph-checkpoint-postgres`, ruff, pytest — *scikit-learn / SHAP not yet added* |
 | Monorepo | npm workspaces (no Turborepo/Nx) |
 
 Installed for the seller copilot: Vercel AI SDK, with Google, DeepSeek, OpenRouter, and Ollama providers. The chat falls back to a setup message when no provider key is set.
 
-Planned but **not yet installed**: LangGraph, Twilio, scikit-learn, pgvector, Redis/BullMQ, courier SDKs.
+Installed for the WhatsApp Sales Agent: LangGraph (`apps/ml`) and WhatsApp adapters (`meta`, `twilio`, `waha`, `simulator`) in `apps/api`.
+
+Planned but **not yet installed**: scikit-learn, SHAP, pgvector, Redis/BullMQ, courier SDKs.
 
 ---
 
@@ -145,7 +151,7 @@ CI runs all three on every pull request and lists each test on the run's summary
 
 Mock dashboard components are deliberately untested — a render test would assert that a constant equals itself. Add component tests when a page reads real data.
 
-- **CD** builds artifacts on `main`. Web deploys run through Netlify's Git integration and the API through a Render Blueprint (`render.yaml`) after CI checks pass. See [`docs/ci-cd.md`](docs/ci-cd.md).
+- **CD** builds artifacts on `main` (`.github/workflows/cd.yml`). Hosted deploys currently track `dev`: web deploys run through Netlify's Git integration (`netlify.toml`) and the API through a Render Blueprint (`render.yaml`, `autoDeployTrigger: checksPass`). `apps/ml` is not deployed yet. See [`docs/ci-cd.md`](docs/ci-cd.md).
 
 > ✅ **CI is green.** `lint`, `typecheck`, `test` and `build` all pass. The production
 > build failure previously recorded here (`InvariantError: Expected workStore to be

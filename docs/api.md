@@ -277,7 +277,7 @@ cancel-after-confirm are not enabled yet. `POST /api/v1/orders` still returns th
 |---|---|
 | **Ship / return** | Fulfillment transitions and stock restore come later |
 | **Edit draft** | No PATCH; recreate or wait for a later task |
-| **Dashboard** | Orders list and detail page are real; the order form (T-040) and overview widgets are not |
+| **Dashboard** | Orders list/table, detail page, and manual order form (`/dashboard/orders/new`) are real; the overview widgets are still mock data |
 
 Status, `confirmed_at`, and `cancelled_at` cannot be changed with a raw SQL `UPDATE`
 (including via the copilot) — only `transition_order_status`.
@@ -453,7 +453,7 @@ was read); `404` when not found or not yours.
 ### `POST /api/v1/conversations/mock-inbound`
 
 Fakes a Twilio inbound WhatsApp message so the inbox can be demoed before Twilio is connected.
-Returns `409` while a real WhatsApp provider (Meta/Twilio) is connected (simulator only). Returns `404` unless `ENABLE_MOCK_INBOUND` is on (default in development/test; explicit in production, see RUNBOOK).
+Returns `409` while a real WhatsApp provider (Meta/Twilio/WAHA) is connected (simulator only). Returns `404` unless `ENABLE_MOCK_INBOUND` is on (default in development/test; explicit in production, see RUNBOOK).
 
 ```json
 {
@@ -730,7 +730,7 @@ As the database grows larger with subsequent slices (orders, shipments, payouts,
 - **Domain / Intent Slicing:** Partition database tables by functional intent (e.g. `catalog_inventory`, `orders_logistics`, `marketing_discounts`, `finance_analytics`).
 - **Dynamic Schema Slicing:** `getSchema` will accept an `intent` or `domain` parameter (or classify the user prompt), returning only the tables, columns, and foreign keys relevant to that specific request rather than the entire database.
 
-This is the later form of schema selection. It is not useful while the database is five tables. See the research note below.
+This is the later form of schema selection. It is not useful while the database is small. See the research note below.
 
 ### Deferred: decision models
 
@@ -746,7 +746,7 @@ A decision model returns a typed choice, a score, or a yes/no with a probability
 | The approval card | Routine single-SKU edit, or a broad or destructive change | Both still wait for Approve. The card shows the score. | `toolApproval: "user-approval"`. The decision model must not approve stock or price changes |
 | `getLanguageModel()` in `provider.ts` | Small model, or the model that writes joins | One provider key. The pick is per request. | Provider credentials |
 
-The same yes/no fits the WhatsApp agent later, for “hand this conversation to a person.” There is no agent loop there yet.
+The same yes/no fits the WhatsApp agent's handoff step (currently handled by the structured intent classifier in `apps/ml/app/intents.py`).
 
 Offline, the same judge can score a fixed set of seller questions: right tool, numbers copied from the tool result, write not executed before approval, out-of-scope question refused. That set does not exist yet. Unit tests only show that the tools are wired.
 
@@ -755,7 +755,7 @@ Offline, the same judge can score a fixed set of seller questions: right tool, n
 Checked October 2026. The loop is the current production pattern, not an older one that has been replaced.
 
 - **Schema in the prompt, plus executing the SQL and feeding the error back.** CHESS (Talaei et al., Stanford, 2024) found that removing the revision step cost 6.80 execution-accuracy points on their BIRD subsample. This copilot’s retry is that idea in the cheap form: one query, the database error, one correction. CHESS itself is several model stages (retrieve, select a schema, generate, revise). That stack is for benchmark-scale databases, not a seller chat.
-- **Sending the whole schema.** The same line of work, including Distillery (Maamari et al., 2024) as discussed in the CHESS follow-up, finds that a modern model can take a schema on the order of a hundred columns without a separate linking step. Linking starts to pay off around thousands of columns (their synthetic schema of 4,337 columns gained about 2 points from a schema-selection agent). Five tables do not need that. Intent partitioning above is the note for when orders and shipments arrive.
+- **Sending the whole schema.** The same line of work, including Distillery (Maamari et al., 2024) as discussed in the CHESS follow-up, finds that a modern model can take a schema on the order of a hundred columns without a separate linking step. Linking starts to pay off around thousands of columns (their synthetic schema of 4,337 columns gained about 2 points from a schema-selection agent). Our current schema still does not need that. Intent partitioning above is the note for when it grows much larger.
 - **A person approves writes, and tools stay narrow.** Vercel’s 2026 production guidance is the same rule this API already enforces with `toolApproval`, and it warns that overlapping tools and an open-ended writer increase wrong calls. `mutateDatabase` beside the three typed update tools is the known weak spot. A decision model can hide it later. Removing the overlap does not require Jev.
 - **Durable workflows and a tool-protocol gateway.** `WorkflowAgent` matters when an approval must survive a crashed request. This approval lives in the open chat. A Model Context Protocol gateway matters at thousands of tools. This route has eight.
 
