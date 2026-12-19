@@ -284,16 +284,19 @@ async def audit_reply(
                 "invented_price_or_discount": {
                     "type": "noul",
                     "instructions": (
-                        "Does the draft reply invent a price, total, or grant/promise a discount "
-                        "not explicitly supported by TOOL OUTPUTS or SELLER POLICY?"
+                        "Does the draft reply invent a price, total, or APPROVE/GRANT a discount "
+                        "not supported by TOOL OUTPUTS or SELLER POLICY? Saying 'no discount' or "
+                        "'prices are fixed' is NOT a violation."
                     ),
                 },
                 "promised_unverified_policy": {
                     "type": "noul",
                     "instructions": (
-                        "Does the draft reply promise delivery speed, free delivery, returns, "
-                        "exchanges, refunds, or payment terms not explicitly supported by "
-                        "SELLER POLICY or TOOL OUTPUTS?"
+                        "Does the draft reply falsely PROMISE delivery speed, free delivery, "
+                        "returns, exchanges, refunds, or payment terms not supported by SELLER "
+                        "POLICY or TOOL OUTPUTS? Politely SAYING something is NOT available "
+                        "(e.g. 'free delivery nahi hai', 'next-day available nahi hai') or "
+                        "saying the team will confirm is NOT a violation."
                     ),
                 },
                 "leaked_raw_stock_bucket": {
