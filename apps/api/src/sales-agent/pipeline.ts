@@ -70,6 +70,7 @@ const HANDOFF_TEXT: Record<string, string> = {
   needs_human: "Agent asked for a seller",
   policy_unavailable: "Store policy is not set up",
   policy_not_covered: "Question not covered by store policy",
+  audit_failed: "AI answer needed a double-check",
   tools_unavailable: "AI could not look up store data",
   order_tools_unavailable: "Order tools unavailable",
   empty_reply: "AI had no answer",

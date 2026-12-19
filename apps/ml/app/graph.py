@@ -486,7 +486,11 @@ def build_graph(
                                 tool_outputs_summary=str(outputs)[:1500] if outputs else "",
                             )
                             if recheck and recheck.has_hard_violation:
-                                return handoff("policy_unavailable")
+                                log.warning(
+                                    "audit hard violation after rewrite: %s",
+                                    len(recheck.violations),
+                                )
+                                return handoff("audit_failed")
                 if want_human:
                     return result(reply=text, handoff_required=True, handoff_reason="needs_human")
                 return result(reply=text)
