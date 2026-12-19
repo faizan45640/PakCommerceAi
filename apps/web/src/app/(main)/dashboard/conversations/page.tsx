@@ -1,4 +1,3 @@
-import { StatusBadge } from "@/components/dashboard/status-badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 import { AgentSettings } from "./_components/agent-settings";
@@ -19,12 +18,19 @@ export default async function ConversationsPage({ searchParams }: ConversationsP
     <Tabs defaultValue="conversations" className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2.5">
-          <h1 className="font-semibold text-xl tracking-tight">WhatsApp Inbox</h1>
-          <StatusBadge label="WhatsApp" tone="success" />
+          <h1 className="font-semibold text-xl tracking-tight">Sales Agent</h1>
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-0.5 font-medium text-[11px] text-emerald-700 dark:text-emerald-300">
+            <span className="size-1.5 rounded-full bg-emerald-500" />
+            WhatsApp
+          </span>
         </div>
-        <TabsList className="gap-1">
-          <TabsTrigger value="conversations">Inbox</TabsTrigger>
-          <TabsTrigger value="settings">Agent Settings</TabsTrigger>
+        <TabsList className="h-8 gap-1 bg-muted/60 p-0.5">
+          <TabsTrigger value="conversations" className="h-7 px-3 text-xs">
+            Inbox
+          </TabsTrigger>
+          <TabsTrigger value="settings" className="h-7 px-3 text-xs">
+            Agent Settings
+          </TabsTrigger>
         </TabsList>
       </div>
 
