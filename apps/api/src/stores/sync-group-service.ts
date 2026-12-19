@@ -382,3 +382,90 @@ export async function pushOrderVariantsToConnectedStores(
     console.error("[sync-groups] Post-order stock push failed:", error);
   }
 }
+
+export interface ProductStoreLinkInfo {
+  storeId: string;
+  storeName: string;
+  provider: "shopify" | "woocommerce" | "mock";
+}
+
+/** Returns a single-query map of `{ [productId]: ProductStoreLinkInfo[] }` for the Products table. */
+export async function listProductStoreLinks(
+  auth: SellerContext,
+  workspaceId: string,
+): Promise<Record<string, ProductStoreLinkInfo[]>> {
+  const [{ data: stores }, { data: links }] = await Promise.all([
+    untyped(auth.db)
+      .from("connected_stores")
+      .select("id, name, provider")
+      .eq("workspace_id", workspaceId),
+    untyped(auth.db)
+      .from("product_external_links")
+      .select("product_id, store_id")
+      .eq("workspace_id", workspaceId),
+  ]);
+
+  const storeById = new Map<string, ProductStoreLinkInfo>();
+  for (const store of (stores ?? []) as Array<{
+    id: string;
+    name: string;
+    provider: "shopify" | "woocommerce" | "mock";
+  }>) {
+    storeById.set(store.id, {
+      storeId: store.id,
+      storeName: store.name,
+      provider: store.provider,
+    });
+  }
+
+  const byProduct: Record<string, ProductStoreLinkInfo[]> = {};
+  const seen = new Set<string>();
+  for (const row of (links ?? []) as Array<{ product_id: string; store_id: string }>) {
+    const info = storeById.get(row.store_id);
+    if (!info) continue;
+    const key = `${row.product_id}:${row.store_id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const list = byProduct[row.product_id] ?? [];
+    list.push(info);
+    byProduct[row.product_id] = list;
+  }
+
+  return byProduct;
+}
+
+/** 1-click stock push for a single product to all (or selected) linked stores. */
+export async function pushSingleProductInventory(
+  auth: SellerContext,
+  workspaceId: string,
+  productId: string,
+  storeIds?: string[],
+): Promise<{ updated: number; skipped: number; failed: number; summary: string; errors: string[] }> {
+  const { data: variants, error } = await auth.db
+    .from("product_variants")
+    .select("id")
+    .eq("workspace_id", workspaceId)
+    .eq("product_id", productId);
+  if (error) throw new Error(error.message, { cause: error });
+
+  const variantIds = ((variants ?? []) as Array<{ id: string }>).map((v) => v.id);
+  if (variantIds.length === 0) {
+    return { updated: 0, skipped: 0, failed: 0, summary: "No product options found.", errors: [] };
+  }
+
+  const result = await pushVariantsToStores(workspaceId, variantIds, storeIds);
+  const summary =
+    result.failed > 0
+      ? `Updated ${result.updated} · ${result.failed} need attention`
+      : result.updated > 0
+        ? `Synced stock for ${result.updated} option${result.updated === 1 ? "" : "s"}`
+        : "Not linked to any connected store yet";
+
+  return {
+    updated: result.updated,
+    skipped: result.skipped,
+    failed: result.failed,
+    summary,
+    errors: result.errors.slice(0, 5),
+  };
+}

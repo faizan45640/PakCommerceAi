@@ -21,7 +21,9 @@ import { enqueueStoreSync } from "../queue/store-sync-queue.js";
 import {
   createSyncGroup,
   deleteSyncGroup,
+  listProductStoreLinks,
   listSyncGroups,
+  pushSingleProductInventory,
   pushSyncGroupInventory,
 } from "./sync-group-service.js";
 import {
@@ -155,6 +157,33 @@ storeRouter.get("/sync-logs", async (request, response, next) => {
     const limit =
       request.query.limit !== undefined ? Number(request.query.limit) : 30;
     response.json({ data: await listSyncLogs(auth, workspaceId, storeId, limit) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+storeRouter.get("/product-links", async (request, response, next) => {
+  try {
+    const auth = sellerContext(request);
+    const { workspaceId } = parseOrThrow(workspaceQuerySchema, request.query, "product links query");
+    response.json({ data: await listProductStoreLinks(auth, workspaceId) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+storeRouter.post("/products/:productId/sync", async (request, response, next) => {
+  try {
+    const auth = sellerContext(request);
+    const productId = parseOrThrow(idSchema, request.params.productId, "product id");
+    const { workspaceId } = parseOrThrow(workspaceQuerySchema, request.query, "product sync query");
+    const rawStoreIds = request.body?.storeIds;
+    const storeIds = Array.isArray(rawStoreIds)
+      ? rawStoreIds.filter((id): id is string => typeof id === "string" && id.trim().length > 0)
+      : undefined;
+    response.json({
+      data: await pushSingleProductInventory(auth, workspaceId, productId, storeIds),
+    });
   } catch (error) {
     next(error);
   }

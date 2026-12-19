@@ -1,6 +1,8 @@
 "use client";
 
-import { AlertTriangle, RefreshCw, Search, X } from "lucide-react";
+import { AlertTriangle, RefreshCw, Search, Store, X } from "lucide-react";
+import { siShopify, siWoo } from "simple-icons";
+import { SimpleIcon } from "@/components/simple-icon";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -11,6 +13,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 
+export type ProductSourceFilter = "all" | "shopify" | "woocommerce" | "local";
+
 interface ProductFiltersProps {
   searchQuery: string;
   onSearchChange: (query: string) => void;
@@ -18,6 +22,8 @@ interface ProductFiltersProps {
   onStatusChange: (status: string) => void;
   stockFilter: string;
   onStockChange: (stock: string) => void;
+  sourceFilter: ProductSourceFilter;
+  onSourceChange: (source: ProductSourceFilter) => void;
   sortBy: string;
   onSortChange: (sort: string) => void;
   onRefresh: () => void;
@@ -32,6 +38,8 @@ export function ProductFilters({
   onStatusChange,
   stockFilter,
   onStockChange,
+  sourceFilter,
+  onSourceChange,
   sortBy,
   onSortChange,
   onRefresh,
@@ -147,10 +155,10 @@ export function ProductFilters({
       {/* Search and Secondary Filter Controls Toolbar */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         {/* Search Input */}
-        <div className="relative flex-1 sm:max-w-md">
+        <div className="relative flex-1 sm:max-w-sm">
           <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
-            placeholder="Filter products by title, SKU, or tags..."
+            placeholder="Search title, SKU, or tags..."
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             className="pl-9 pr-8 text-xs bg-background/50 shadow-2xs"
@@ -164,6 +172,51 @@ export function ProductFilters({
               <X className="size-3.5" />
             </button>
           ) : null}
+        </div>
+
+        {/* Source Channel Filter Pills (with real brand logos) */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {(
+            [
+              { id: "all", label: "All stores", icon: null },
+              {
+                id: "shopify",
+                label: "Shopify",
+                icon: <SimpleIcon icon={siShopify} className="size-3.5" />,
+              },
+              {
+                id: "woocommerce",
+                label: "WooCommerce",
+                icon: <SimpleIcon icon={siWoo} className="size-3.5" />,
+              },
+              {
+                id: "local",
+                label: "PakCommerce only",
+                icon: <Store className="size-3.5" />,
+              },
+            ] as const
+          ).map((item) => {
+            const active = sourceFilter === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onSourceChange(item.id)}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                  active
+                    ? item.id === "shopify"
+                      ? "border-emerald-600 bg-emerald-600 text-white"
+                      : item.id === "woocommerce"
+                        ? "border-violet-600 bg-violet-600 text-white"
+                        : "border-foreground bg-foreground text-background"
+                    : "border-border bg-background/60 text-muted-foreground hover:bg-muted hover:text-foreground"
+                }`}
+              >
+                {item.icon}
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
         </div>
 
         {/* Sort and Refresh */}

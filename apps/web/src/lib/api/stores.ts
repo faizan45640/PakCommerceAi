@@ -103,3 +103,43 @@ export async function deleteSyncGroup(workspaceId: string, groupId: string): Pro
   const query = new URLSearchParams({ workspaceId }).toString();
   await apiFetch(`/api/v1/stores/sync-groups/${encodeURIComponent(groupId)}?${query}`, { method: "DELETE" });
 }
+
+export interface ProductStoreLinkInfo {
+  storeId: string;
+  storeName: string;
+  provider: "shopify" | "woocommerce" | "mock";
+}
+
+export interface ProductSyncResult {
+  updated: number;
+  skipped: number;
+  failed: number;
+  summary: string;
+  errors: string[];
+}
+
+export async function fetchProductStoreLinks(
+  workspaceId: string,
+): Promise<Record<string, ProductStoreLinkInfo[]>> {
+  const query = new URLSearchParams({ workspaceId }).toString();
+  const response = await apiFetch<ApiDataResponse<Record<string, ProductStoreLinkInfo[]>>>(
+    `/api/v1/stores/product-links?${query}`,
+  );
+  return response.data;
+}
+
+export async function syncSingleProduct(
+  workspaceId: string,
+  productId: string,
+  storeIds?: string[],
+): Promise<ProductSyncResult> {
+  const query = new URLSearchParams({ workspaceId }).toString();
+  const response = await apiFetch<ApiDataResponse<ProductSyncResult>>(
+    `/api/v1/stores/products/${encodeURIComponent(productId)}/sync?${query}`,
+    {
+      method: "POST",
+      body: JSON.stringify(storeIds && storeIds.length > 0 ? { storeIds } : {}),
+    },
+  );
+  return response.data;
+}

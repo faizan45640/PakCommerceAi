@@ -1,9 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { Archive, Edit3, Eye, Layers, Package } from "lucide-react";
+import { Archive, Edit3, Eye, Layers, Package, RefreshCw, Store } from "lucide-react";
+import { siShopify, siWoo } from "simple-icons";
 import type { ProductListItem } from "@pakcommerce/shared";
 
+import { SimpleIcon } from "@/components/simple-icon";
 import { Button } from "@/components/ui/button";
 import {
   Table,
@@ -13,12 +15,69 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import type { ProductStoreLinkInfo } from "@/lib/api/stores";
 import { formatPkr } from "@/lib/currency";
+import { cn } from "@/lib/utils";
 
 interface ProductTableProps {
   products: ProductListItem[];
+  storeLinksByProduct: Record<string, ProductStoreLinkInfo[]>;
+  syncingProductId: string | null;
+  onSyncProduct: (product: ProductListItem) => void;
   onEdit: (product: ProductListItem) => void;
   onArchive: (product: ProductListItem) => void;
+}
+
+function renderStoreBadges(links: ProductStoreLinkInfo[]) {
+  if (links.length === 0) {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/60 px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+        <Store className="size-3" />
+        PakCommerce
+      </span>
+    );
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-1">
+      {links.map((link) => {
+        if (link.provider === "shopify") {
+          return (
+            <span
+              key={link.storeId}
+              title={`Synced with Shopify: ${link.storeName}`}
+              className="inline-flex items-center gap-1 rounded-full border border-emerald-600/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300"
+            >
+              <SimpleIcon icon={siShopify} className="size-3" />
+              Shopify
+            </span>
+          );
+        }
+        if (link.provider === "woocommerce") {
+          return (
+            <span
+              key={link.storeId}
+              title={`Synced with WooCommerce: ${link.storeName}`}
+              className="inline-flex items-center gap-1 rounded-full border border-violet-600/30 bg-violet-500/10 px-2 py-0.5 text-[11px] font-medium text-violet-700 dark:text-violet-300"
+            >
+              <SimpleIcon icon={siWoo} className="size-3" />
+              Woo
+            </span>
+          );
+        }
+        return (
+          <span
+            key={link.storeId}
+            title={`Demo Store: ${link.storeName}`}
+            className="inline-flex items-center gap-1 rounded-full border border-sky-600/30 bg-sky-500/10 px-2 py-0.5 text-[11px] font-medium text-sky-700 dark:text-sky-300"
+          >
+            <Store className="size-3" />
+            Demo
+          </span>
+        );
+      })}
+    </div>
+  );
 }
 
 function renderSolidStatusBadge(status: string) {
@@ -26,7 +85,7 @@ function renderSolidStatusBadge(status: string) {
     case "active":
       return (
         <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-2.5 py-0.5 text-[11px] font-bold text-white shadow-2xs">
-          <span className="size-1.5 rounded-full bg-white animate-pulse" />
+          <span className="size-1.5 rounded-full bg-white" />
           Live
         </span>
       );
@@ -86,7 +145,14 @@ function renderSolidInventoryBadge(state: string) {
   }
 }
 
-export function ProductTable({ products, onEdit, onArchive }: ProductTableProps) {
+export function ProductTable({
+  products,
+  storeLinksByProduct,
+  syncingProductId,
+  onSyncProduct,
+  onEdit,
+  onArchive,
+}: ProductTableProps) {
   return (
     <div className="rounded-xl border bg-card/60 backdrop-blur-xs shadow-2xs overflow-hidden">
       <Table>
@@ -182,17 +248,29 @@ export function ProductTable({ products, onEdit, onArchive }: ProductTableProps)
                   {renderSolidInventoryBadge(product.inventoryState)}
                 </TableCell>
 
-                {/* Channels / Sync Readiness Column */}
+                {/* Real Source / Connected Store Badges */}
                 <TableCell className="hidden lg:table-cell">
-                  <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <span className="size-1.5 rounded-full bg-emerald-500" />
-                    <span>Shopify, Woo</span>
-                  </div>
+                  {renderStoreBadges(storeLinksByProduct[product.id] ?? [])}
                 </TableCell>
 
                 {/* Actions Column */}
                 <TableCell className="text-right">
                   <div className="flex items-center justify-end gap-1">
+                    {(storeLinksByProduct[product.id] ?? []).length > 0 ? (
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="size-8 text-muted-foreground hover:text-emerald-600 hover:bg-emerald-500/10"
+                        disabled={syncingProductId === product.id}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSyncProduct(product);
+                        }}
+                        title="Sync stock to connected stores"
+                      >
+                        <RefreshCw className={cn("size-3.5", syncingProductId === product.id && "animate-spin")} />
+                      </Button>
+                    ) : null}
                     <Button
                       asChild
                       variant="ghost"
