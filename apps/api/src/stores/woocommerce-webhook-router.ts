@@ -6,6 +6,7 @@ import {
 import express, { Router } from "express";
 
 import { createApiSupabaseAdminClient } from "../lib/supabase.js";
+import { importExternalOrder, mapWooCommerceOrderPayload } from "./external-order-import.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function untyped(client: unknown): any {
@@ -123,13 +124,7 @@ export function createWooCommerceWebhookRouter(): Router {
       try {
         const nowIso = new Date().toISOString();
         if (topic === "order.created") {
-          await untyped(admin)
-            .from("connected_stores")
-            .update({
-              order_count: (matched.order_count ?? 0) + 1,
-              updated_at: nowIso,
-            })
-            .eq("id", matched.id);
+          await importExternalOrder(mapWooCommerceOrderPayload(matched, payload));
         } else if (topic === "product.updated" && payload.id !== undefined) {
           const extProductId = String(payload.id);
           const { data: links } = await untyped(admin)

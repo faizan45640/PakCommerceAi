@@ -2,6 +2,7 @@ import { parsePriceToMinor, verifyShopifyWebhookHmac } from "@pakcommerce/integr
 import express, { Router } from "express";
 
 import { createApiSupabaseAdminClient } from "../lib/supabase.js";
+import { importExternalOrder, mapShopifyOrderPayload } from "./external-order-import.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function untyped(client: unknown): any {
@@ -141,13 +142,7 @@ export function createShopifyWebhookRouter(): Router {
 
           for (const store of storeRows) {
             if (topic === "orders/create") {
-              await untyped(admin)
-                .from("connected_stores")
-                .update({
-                  order_count: (store.order_count ?? 0) + 1,
-                  updated_at: nowIso,
-                })
-                .eq("id", store.id);
+              await importExternalOrder(mapShopifyOrderPayload(store, payload));
             } else if (
               topic === "inventory_levels/update" &&
               payload.inventory_item_id !== undefined &&
