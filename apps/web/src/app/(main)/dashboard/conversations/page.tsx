@@ -24,12 +24,12 @@ export default async function ConversationsPage({ searchParams }: ConversationsP
             WhatsApp
           </span>
         </div>
-        <TabsList className="h-8 gap-1 bg-muted/60 p-0.5">
-          <TabsTrigger value="conversations" className="h-7 px-3 text-xs">
+        <TabsList className="h-8 shrink-0 gap-1 bg-muted/60 p-0.5">
+          <TabsTrigger value="conversations" className="h-7 px-2.5 text-xs">
             Inbox
           </TabsTrigger>
-          <TabsTrigger value="settings" className="h-7 px-3 text-xs">
-            Agent Settings
+          <TabsTrigger value="settings" className="h-7 px-2.5 text-xs">
+            Settings
           </TabsTrigger>
         </TabsList>
       </div>
