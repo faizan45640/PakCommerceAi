@@ -369,8 +369,7 @@ async function upsertPrimaryProductImage(
     alt_text: product.title.slice(0, 160),
     position: 0,
     is_primary: true,
-    source_provider: store.provider,
-    source_external_id: product.externalId,
+    source: { provider: store.provider, externalId: product.externalId },
   });
 }
 
