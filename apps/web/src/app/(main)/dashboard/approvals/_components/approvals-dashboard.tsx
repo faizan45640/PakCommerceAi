@@ -1,17 +1,21 @@
 "use client";
 
 import * as React from "react";
+import { AlertTriangle, CheckCircle2, ClipboardCheck, RefreshCw, ShieldCheck, Wallet, Zap } from "lucide-react";
 
-import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
 import { LoadingState } from "@/components/dashboard/loading-state";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { StatusBadge } from "@/components/dashboard/status-badge";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { fetchConversations, type ConversationListResult } from "@/lib/api/conversations";
 import { fetchOrders, type OrderListResult } from "@/lib/api/orders";
 import { fetchCurrentWorkspace } from "@/lib/api/products";
 import { fetchSalesAgentSettings, type SalesAgentSettings } from "@/lib/api/sales-agent";
+import { formatPkr } from "@/lib/currency";
+import { cn } from "@/lib/utils";
 
 import { AutoApprovalRules } from "./auto-approval-rules";
 import { DraftOrdersQueue } from "./draft-orders-queue";
@@ -27,6 +31,7 @@ interface ApprovalsData {
 export function ApprovalsDashboard() {
   const [data, setData] = React.useState<ApprovalsData | null>(null);
   const [isLoading, setIsLoading] = React.useState(true);
+  const [isRefreshing, setIsRefreshing] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [tick, setTick] = React.useState(0);
 
@@ -36,7 +41,8 @@ export function ApprovalsDashboard() {
     let ignore = false;
 
     async function load() {
-      setIsLoading(true);
+      if (data) setIsRefreshing(true);
+      else setIsLoading(true);
       setError(null);
       try {
         const workspace = await fetchCurrentWorkspace();
@@ -49,7 +55,10 @@ export function ApprovalsDashboard() {
       } catch (err: unknown) {
         if (!ignore) setError(err instanceof Error ? err.message : "Failed to load approvals.");
       } finally {
-        if (!ignore) setIsLoading(false);
+        if (!ignore) {
+          setIsLoading(false);
+          setIsRefreshing(false);
+        }
       }
     }
 
@@ -57,21 +66,49 @@ export function ApprovalsDashboard() {
     return () => {
       ignore = true;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tick]);
 
+  const pendingValueMinor = React.useMemo(
+    () => (data?.drafts.items ?? []).reduce((sum, order) => sum + order.total.amountMinor, 0),
+    [data],
+  );
+  const aiDraftCount = React.useMemo(
+    () => (data?.drafts.items ?? []).filter((order) => order.createdVia !== "manual").length,
+    [data],
+  );
+
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-5">
       <PageHeader
         title="Approvals"
-        description="Review draft orders, handoff alerts, and auto-approval settings before they affect the business."
-        actions={<StatusBadge label="Human-in-loop" tone="warning" />}
+        description="Review draft orders, respond to AI handoffs, and manage order confirmation guardrails."
+        actions={
+          <div className="flex items-center gap-2">
+            <StatusBadge
+              label={data?.settings.autoConfirmOrders ? "Auto-confirm on" : "Human-in-loop"}
+              tone={data?.settings.autoConfirmOrders ? "info" : "warning"}
+            />
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-8 gap-1.5 text-xs"
+              disabled={isLoading || isRefreshing}
+              onClick={refresh}
+            >
+              <RefreshCw className={cn("size-3.5", (isLoading || isRefreshing) && "animate-spin")} />
+              Refresh
+            </Button>
+          </div>
+        }
       />
 
       {isLoading && !data ? (
         <LoadingState rows={4} />
       ) : error && !data ? (
         <Card>
-          <CardContent className="flex flex-col items-center gap-3 py-10 text-center">
+          <CardContent className="flex flex-col items-center gap-3 py-12 text-center">
+            <AlertTriangle className="size-6 text-destructive" />
             <p role="alert" className="text-destructive text-sm">
               {error}
             </p>
@@ -81,39 +118,125 @@ export function ApprovalsDashboard() {
           </CardContent>
         </Card>
       ) : data ? (
-        <Tabs defaultValue="drafts" className="flex flex-col gap-4">
-          <TabsList className="gap-1">
-            <TabsTrigger value="drafts">
-              Draft Orders{data.drafts.meta.total > 0 ? ` (${data.drafts.meta.total})` : ""}
-            </TabsTrigger>
-            <TabsTrigger value="handoffs">
-              Handoff Alerts{data.handoffs.meta.total > 0 ? ` (${data.handoffs.meta.total})` : ""}
-            </TabsTrigger>
-            <TabsTrigger value="rules">Auto-Approval Rules</TabsTrigger>
-          </TabsList>
+        <>
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <Card className="py-4">
+              <CardContent className="flex items-start justify-between gap-2 px-4 py-0">
+                <div className="space-y-1">
+                  <p className="font-medium text-muted-foreground text-xs">Drafts Waiting</p>
+                  <p className="font-semibold text-2xl tabular-nums">{data.drafts.meta.total}</p>
+                  <p className="text-muted-foreground text-[11px]">
+                    {aiDraftCount} from AI · {Math.max(0, data.drafts.items.length - aiDraftCount)} manual
+                  </p>
+                </div>
+                <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-amber-500/10 text-amber-600 dark:text-amber-400">
+                  <ClipboardCheck className="size-4" />
+                </div>
+              </CardContent>
+            </Card>
 
-          <TabsContent value="drafts" className="flex flex-col gap-4">
-            <DraftOrdersQueue
-              workspaceId={data.workspaceId}
-              orders={data.drafts.items}
-              total={data.drafts.meta.total}
-              onChanged={refresh}
-            />
-          </TabsContent>
+            <Card className="py-4">
+              <CardContent className="flex items-start justify-between gap-2 px-4 py-0">
+                <div className="space-y-1">
+                  <p className="font-medium text-muted-foreground text-xs">Pending Value</p>
+                  <p className="font-semibold text-2xl tabular-nums">{formatPkr(pendingValueMinor)}</p>
+                  <p className="text-muted-foreground text-[11px]">Stock not reserved yet</p>
+                </div>
+                <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+                  <Wallet className="size-4" />
+                </div>
+              </CardContent>
+            </Card>
 
-          <TabsContent value="handoffs" className="flex flex-col gap-4">
-            <HumanHandoffAlerts conversations={data.handoffs.items} />
-          </TabsContent>
+            <Card className="py-4">
+              <CardContent className="flex items-start justify-between gap-2 px-4 py-0">
+                <div className="space-y-1">
+                  <p className="font-medium text-muted-foreground text-xs">Handoff Alerts</p>
+                  <p className="font-semibold text-2xl tabular-nums">{data.handoffs.meta.total}</p>
+                  <p className="text-muted-foreground text-[11px]">
+                    {data.handoffs.meta.total === 0 ? "All chats handled" : "Waiting for your reply"}
+                  </p>
+                </div>
+                <div
+                  className={cn(
+                    "flex size-8 shrink-0 items-center justify-center rounded-lg",
+                    data.handoffs.meta.total > 0
+                      ? "bg-rose-500/10 text-rose-600 dark:text-rose-400"
+                      : "bg-muted text-muted-foreground",
+                  )}
+                >
+                  <AlertTriangle className="size-4" />
+                </div>
+              </CardContent>
+            </Card>
 
-          <TabsContent value="rules" className="flex flex-col gap-4">
-            <AutoApprovalRules
-              key={`${data.settings.aiEnabled}-${data.settings.autoConfirmOrders}`}
-              workspaceId={data.workspaceId}
-              settings={data.settings}
-              onSaved={(next) => setData((prev) => (prev ? { ...prev, settings: next } : prev))}
-            />
-          </TabsContent>
-        </Tabs>
+            <Card className="py-4">
+              <CardContent className="flex items-start justify-between gap-2 px-4 py-0">
+                <div className="space-y-1">
+                  <p className="font-medium text-muted-foreground text-xs">Order Mode</p>
+                  <p className="font-semibold text-base leading-8">
+                    {data.settings.autoConfirmOrders ? "Auto-confirm" : "Manual review"}
+                  </p>
+                  <p className="text-muted-foreground text-[11px]">
+                    {data.settings.aiEnabled ? "WhatsApp AI active" : "WhatsApp AI paused"}
+                  </p>
+                </div>
+                <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-sky-500/10 text-sky-600 dark:text-sky-400">
+                  {data.settings.autoConfirmOrders ? <Zap className="size-4" /> : <ShieldCheck className="size-4" />}
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+
+          <Tabs defaultValue="drafts" className="flex flex-col gap-4">
+            <TabsList className="w-fit gap-1">
+              <TabsTrigger value="drafts" className="gap-1.5">
+                Draft Orders
+                {data.drafts.meta.total > 0 ? (
+                  <Badge variant="secondary" className="h-4 min-w-4 rounded-full px-1 text-[10px] tabular-nums">
+                    {data.drafts.meta.total}
+                  </Badge>
+                ) : (
+                  <CheckCircle2 className="size-3 text-emerald-600" />
+                )}
+              </TabsTrigger>
+              <TabsTrigger value="handoffs" className="gap-1.5">
+                Handoff Alerts
+                {data.handoffs.meta.total > 0 ? (
+                  <Badge
+                    variant="secondary"
+                    className="h-4 min-w-4 rounded-full bg-rose-500/15 px-1 text-[10px] text-rose-700 tabular-nums dark:text-rose-300"
+                  >
+                    {data.handoffs.meta.total}
+                  </Badge>
+                ) : null}
+              </TabsTrigger>
+              <TabsTrigger value="rules">Auto-Approval Rules</TabsTrigger>
+            </TabsList>
+
+            <TabsContent value="drafts" className="flex flex-col gap-4">
+              <DraftOrdersQueue
+                workspaceId={data.workspaceId}
+                orders={data.drafts.items}
+                total={data.drafts.meta.total}
+                onChanged={refresh}
+              />
+            </TabsContent>
+
+            <TabsContent value="handoffs" className="flex flex-col gap-4">
+              <HumanHandoffAlerts conversations={data.handoffs.items} />
+            </TabsContent>
+
+            <TabsContent value="rules" className="flex flex-col gap-4">
+              <AutoApprovalRules
+                key={`${data.settings.aiEnabled}-${data.settings.autoConfirmOrders}`}
+                workspaceId={data.workspaceId}
+                settings={data.settings}
+                onSaved={(next) => setData((prev) => (prev ? { ...prev, settings: next } : prev))}
+              />
+            </TabsContent>
+          </Tabs>
+        </>
       ) : null}
     </div>
   );
