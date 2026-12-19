@@ -7,8 +7,12 @@ from typing import Any
 
 import pytest
 from app.decisions import (
+    FRUSTRATION_THRESHOLD,
     ConfirmationDecision,
+    ReplyAudit,
+    audit_reply,
     decide_confirmation,
+    decide_turn,
     is_confident_cancel,
     is_confident_yes,
 )
@@ -104,3 +108,77 @@ async def test_missing_key_and_errors_return_none(monkeypatch: pytest.MonkeyPatc
         aio=SimpleNamespace(decisions=_FakeDecisions(error=RuntimeError("boom")))
     )
     assert await decide_confirmation("Ha krdo", client=err_client) is None
+
+
+@pytest.mark.anyio
+async def test_decide_turn_batched_with_confirmation() -> None:
+    answers = {
+        "intent": SimpleNamespace(choice="order_confirm", confidence=0.96, probabilities={}),
+        "language": SimpleNamespace(choice="roman_ur", confidence=0.99, probabilities={}),
+        "buyer_frustrated": SimpleNamespace(noul=0.02, confidence=0.98),
+        "confirm_kind": SimpleNamespace(
+            choice="unconditional_yes",
+            confidence=0.99,
+            probabilities={"unconditional_yes": 0.99},
+        ),
+        "has_edit_or_discount": SimpleNamespace(noul=0.01, confidence=0.99),
+    }
+    client = SimpleNamespace(aio=SimpleNamespace(decisions=_FakeDecisions(answers=answers)))
+    d = await decide_turn("Ha krdo order confirm", stage="summary", client=client)
+    assert d is not None
+    assert d.intent == "order_confirm"
+    assert d.language == "roman_ur"
+    assert d.frustrated_prob < FRUSTRATION_THRESHOLD
+    assert is_confident_yes(d.confirmation)
+
+
+@pytest.mark.anyio
+async def test_decide_turn_detects_frustrated_buyer() -> None:
+    answers = {
+        "intent": SimpleNamespace(choice="other", confidence=0.60, probabilities={}),
+        "language": SimpleNamespace(choice="roman_ur", confidence=0.95, probabilities={}),
+        "buyer_frustrated": SimpleNamespace(noul=0.94, confidence=0.96),
+    }
+    client = SimpleNamespace(aio=SimpleNamespace(decisions=_FakeDecisions(answers=answers)))
+    d = await decide_turn("2 din se reply nahi kar rahe, bekaar service!", client=client)
+    assert d is not None
+    assert d.frustrated_prob >= FRUSTRATION_THRESHOLD
+    assert d.confirmation is None
+
+
+@pytest.mark.anyio
+async def test_decide_turn_missing_key_falls_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_GENERATIVE_AI_API_KEY", raising=False)
+    assert await decide_turn("hello") is None
+
+
+@pytest.mark.anyio
+async def test_audit_reply_violations_and_hard_flags() -> None:
+    clean = ReplyAudit(0.02, 0.01, 0.01, 0.05)
+    assert clean.violations == []
+    assert not clean.has_hard_violation
+
+    persona_only = ReplyAudit(0.02, 0.05, 0.91, 0.88)
+    assert len(persona_only.violations) == 2
+    assert not persona_only.has_hard_violation
+
+    answers = {
+        "invented_price_or_discount": SimpleNamespace(noul=0.92, confidence=0.95),
+        "promised_unverified_policy": SimpleNamespace(noul=0.05, confidence=0.95),
+        "leaked_raw_stock_bucket": SimpleNamespace(noul=0.01, confidence=0.99),
+        "broke_human_persona": SimpleNamespace(noul=0.02, confidence=0.98),
+    }
+    client = SimpleNamespace(aio=SimpleNamespace(decisions=_FakeDecisions(answers=answers)))
+    res = await audit_reply("Aapko 50% discount de diya!", client=client)
+    assert res is not None
+    assert res.has_hard_violation
+    assert len(res.violations) == 1
+
+
+@pytest.mark.anyio
+async def test_audit_reply_error_returns_none() -> None:
+    err_client = SimpleNamespace(
+        aio=SimpleNamespace(decisions=_FakeDecisions(error=RuntimeError("timeout")))
+    )
+    assert await audit_reply("Salam!", client=err_client) is None
