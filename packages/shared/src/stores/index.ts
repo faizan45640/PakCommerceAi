@@ -126,6 +126,7 @@ export const storeSummarySchema = z.object({
   status: storeStatusSchema,
   credentialHint: z.string().nullable(),
   productCount: z.number().int().min(0),
+  variantCount: z.number().int().min(0).default(0),
   orderCount: z.number().int().min(0),
   lastSyncedAt: z.string().nullable(),
   lastSyncError: z.string().nullable(),

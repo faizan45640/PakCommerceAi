@@ -5,6 +5,7 @@ import {
   buildCredentialHint,
   buildWooCommerceAuthorizeUrl,
   createStoreConnector,
+  encryptSecretText,
   encryptStoreCredentials,
   normalizeHttpsStoreUrl,
   registerWooCommerceWebhooks,
@@ -156,6 +157,8 @@ export async function completeWooCommerceOAuthCallback(
   const credentialsEnc = encryptStoreCredentials(payload);
   const credentialHint = buildCredentialHint(payload);
   const storeName = info.storeName || new URL(verified.store_url).hostname;
+  const webhookSecret = randomBytes(24).toString("hex");
+  const webhookSecretEnc = encryptSecretText(webhookSecret);
 
   const { data: savedStore, error: upsertErr } = await untyped(admin)
     .from("connected_stores")
@@ -169,6 +172,7 @@ export async function completeWooCommerceOAuthCallback(
         status: "connected",
         credentials_enc: credentialsEnc,
         credential_hint: credentialHint,
+        webhook_secret_enc: webhookSecretEnc,
         last_sync_error: null,
         updated_at: nowIso,
       },
@@ -188,6 +192,7 @@ export async function completeWooCommerceOAuthCallback(
       consumerKey,
       consumerSecret,
       callbackUrl: webhookUrl,
+      secret: webhookSecret,
       topics: WOOCOMMERCE_REQUIRED_WEBHOOK_TOPICS,
     });
     if (whResult.failed.length > 0) {

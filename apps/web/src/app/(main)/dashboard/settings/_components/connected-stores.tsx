@@ -41,6 +41,23 @@ const PROVIDER_META: Record<StoreProvider, { label: string; color: string }> = {
   mock: { label: "Demo Store", color: "text-sky-600" },
 };
 
+function formatSyncSummary(log: SyncLog): string {
+  if (log.status === "failed") return log.errorSummary || "Could not reach store.";
+  if (log.fetchedCount === 0) return "No products found in store yet";
+  const parts: string[] = [];
+  if (log.createdCount > 0) parts.push(`${log.createdCount} new`);
+  if (log.updatedCount > 0) parts.push(`${log.updatedCount} updated (prices, stock & photos)`);
+  if (log.skippedCount > 0) parts.push(`${log.skippedCount} skipped`);
+  return parts.length > 0 ? parts.join(" · ") : "Everything is up to date";
+}
+
+function formatSyncStatusLabel(status: SyncLog["status"]): string {
+  if (status === "succeeded") return "Done";
+  if (status === "partial") return "Partial";
+  if (status === "failed") return "Issue";
+  return "Syncing";
+}
+
 function ProviderIcon({ provider }: { provider: StoreProvider }) {
   if (provider === "shopify") return <SimpleIcon icon={siShopify} className="size-4" />;
   if (provider === "woocommerce") return <SimpleIcon icon={siWoo} className="size-4" />;
@@ -303,12 +320,17 @@ export function ConnectedStores() {
                         <div className="flex flex-wrap items-center gap-1.5 text-muted-foreground text-xs">
                           <span>{PROVIDER_META[store.provider].label}</span>
                           <span>•</span>
-                          <span>{store.productCount} products</span>
+                          <span>
+                            {store.productCount} {store.productCount === 1 ? "product" : "products"}
+                            {store.variantCount > 0 && store.variantCount !== store.productCount
+                              ? ` · ${store.variantCount} options`
+                              : ""}
+                          </span>
                           <span>•</span>
                           <span>
                             {store.lastSyncedAt
-                              ? `Synced ${formatDistanceToNow(new Date(store.lastSyncedAt), { addSuffix: true })}`
-                              : "Never synced"}
+                              ? `Updated ${formatDistanceToNow(new Date(store.lastSyncedAt), { addSuffix: true })}`
+                              : "Not synced yet"}
                           </span>
                         </div>
                         {store.lastSyncError ? (
@@ -323,7 +345,7 @@ export function ConnectedStores() {
                       </Button>
                       <Button size="sm" className="h-7 gap-1 text-xs" disabled={busy} onClick={() => void handleSync(store)}>
                         <RefreshCw className={cn("size-3", busy && "animate-spin")} />
-                        Sync
+                        {busy ? "Syncing…" : "Sync now"}
                       </Button>
                       <Button
                         size="icon"
@@ -360,18 +382,16 @@ export function ConnectedStores() {
                     <Badge
                       variant="secondary"
                       className={cn(
-                        "text-[10px] capitalize",
+                        "text-[10px]",
                         log.status === "succeeded" && "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
                         log.status === "partial" && "bg-amber-500/10 text-amber-700 dark:text-amber-300",
                         log.status === "failed" && "bg-destructive/10 text-destructive",
                       )}
                     >
-                      {log.status}
+                      {formatSyncStatusLabel(log.status)}
                     </Badge>
                     <span className="font-medium">{PROVIDER_META[log.provider].label}</span>
-                    <span className="text-muted-foreground">
-                      +{log.createdCount} added · {log.updatedCount} updated · {log.skippedCount} skipped
-                    </span>
+                    <span className="text-muted-foreground">{formatSyncSummary(log)}</span>
                   </div>
                   <span className="text-muted-foreground">
                     {formatDistanceToNow(new Date(log.startedAt), { addSuffix: true })}

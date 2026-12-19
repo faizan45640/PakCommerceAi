@@ -34,6 +34,7 @@ interface ShopifyProduct {
   images?: Array<{ src?: string }>;
   variants?: Array<{
     id: number | string;
+    inventory_item_id?: number | string | null;
     title?: string;
     sku?: string | null;
     price?: string;
@@ -196,6 +197,8 @@ export class ShopifyStoreConnector implements StoreConnector {
           const trackInventory = variant.inventory_management === "shopify";
           return {
             externalId: String(variant.id),
+            inventoryItemId:
+              variant.inventory_item_id != null ? String(variant.inventory_item_id) : null,
             title: variant.title?.trim() || "Default",
             sku: variant.sku?.trim() || null,
             priceAmountMinor: parsePriceToMinor(variant.price),

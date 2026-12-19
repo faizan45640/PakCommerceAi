@@ -7,6 +7,7 @@ import type {
 
 export interface NormalizedExternalVariant {
   externalId: string;
+  inventoryItemId?: string | null;
   title: string;
   sku: string | null;
   priceAmountMinor: number;
