@@ -162,9 +162,38 @@ export async function listProducts(
 
   const total = count ?? 0;
   const rows = (data ?? []) as unknown as ProductListRow[];
+  const items = rows.map(toProductListItem);
+
+  if (items.length > 0) {
+    const productIds = items.map((item) => item.id);
+    const { data: imageRows } = await auth.db
+      .from("product_images")
+      .select("*")
+      .in("product_id", productIds)
+      .eq("is_primary", true);
+
+    const imageByProductId = new Map<string, ProductListItem["primaryImage"]>();
+    for (const img of imageRows ?? []) {
+      imageByProductId.set(img.product_id, {
+        id: img.id,
+        productId: img.product_id,
+        url: img.url,
+        altText: img.alt_text ?? null,
+        position: img.position,
+        isPrimary: img.is_primary,
+        source: null,
+        createdAt: img.created_at,
+        updatedAt: img.updated_at,
+      });
+    }
+
+    for (const item of items) {
+      item.primaryImage = imageByProductId.get(item.id) ?? null;
+    }
+  }
 
   return {
-    items: rows.map(toProductListItem),
+    items,
     meta: { page, pageSize: query.limit, total },
     nextCursor: offset + rows.length < total ? encodePageCursor(page + 1) : null,
   };

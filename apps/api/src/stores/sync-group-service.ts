@@ -394,7 +394,7 @@ export async function listProductStoreLinks(
   auth: SellerContext,
   workspaceId: string,
 ): Promise<Record<string, ProductStoreLinkInfo[]>> {
-  const [{ data: stores }, { data: links }] = await Promise.all([
+  const [{ data: stores, error: storesErr }, { data: links, error: linksErr }] = await Promise.all([
     untyped(auth.db)
       .from("connected_stores")
       .select("id, name, provider")
@@ -404,6 +404,8 @@ export async function listProductStoreLinks(
       .select("product_id, store_id")
       .eq("workspace_id", workspaceId),
   ]);
+  if (storesErr) throw new Error(storesErr.message, { cause: storesErr });
+  if (linksErr) throw new Error(linksErr.message, { cause: linksErr });
 
   const storeById = new Map<string, ProductStoreLinkInfo>();
   for (const store of (stores ?? []) as Array<{

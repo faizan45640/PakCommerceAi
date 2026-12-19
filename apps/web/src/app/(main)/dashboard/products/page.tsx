@@ -101,7 +101,10 @@ export default function ProductsPage() {
             sort: sortBy,
             limit: 100,
           }),
-          fetchProductStoreLinks(wsId).catch(() => ({})),
+          fetchProductStoreLinks(wsId).catch((err) => {
+            console.error("[products] failed to load store links:", err);
+            return {};
+          }),
         ]);
 
         setProducts(result.items);
