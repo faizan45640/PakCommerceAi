@@ -1,0 +1,453 @@
+import type {
+  ConnectStoreInput,
+  StoreImportSummary,
+  StoreProvider,
+  StoreSummary,
+  SyncLog,
+} from "@pakcommerce/shared";
+import {
+  buildCredentialHint,
+  createStoreConnector,
+  decryptStoreCredentials,
+  encryptStoreCredentials,
+  StoreConnectorError,
+  type NormalizedExternalProduct,
+  type StoreCredentials,
+} from "@pakcommerce/integrations/stores";
+
+import { ConflictError, NotFoundError, ValidationError } from "../lib/http-errors.js";
+import { createApiSupabaseAdminClient } from "../lib/supabase.js";
+import type { SellerContext } from "../middleware/seller-context.js";
+import { createProduct } from "../products/product-service.js";
+
+const STORE_PUBLIC_COLUMNS =
+  "id, workspace_id, provider, name, store_url, status, credential_hint, product_count, order_count, last_synced_at, last_sync_error, created_at, updated_at";
+
+const SYNC_LOG_COLUMNS =
+  "id, store_id, workspace_id, provider, status, fetched_count, created_count, updated_count, skipped_count, error_summary, started_at, finished_at";
+
+interface StoreRow {
+  id: string;
+  workspace_id: string;
+  provider: StoreProvider;
+  name: string;
+  store_url: string;
+  status: StoreSummary["status"];
+  credential_hint: string | null;
+  product_count: number;
+  order_count: number;
+  last_synced_at: string | null;
+  last_sync_error: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+interface SyncLogRow {
+  id: string;
+  store_id: string;
+  workspace_id: string;
+  provider: StoreProvider;
+  status: SyncLog["status"];
+  fetched_count: number;
+  created_count: number;
+  updated_count: number;
+  skipped_count: number;
+  error_summary: string | null;
+  started_at: string;
+  finished_at: string | null;
+}
+
+function mapStore(row: StoreRow): StoreSummary {
+  return {
+    id: row.id,
+    workspaceId: row.workspace_id,
+    provider: row.provider,
+    name: row.name,
+    storeUrl: row.store_url,
+    status: row.status,
+    credentialHint: row.credential_hint,
+    productCount: row.product_count,
+    orderCount: row.order_count,
+    lastSyncedAt: row.last_synced_at,
+    lastSyncError: row.last_sync_error,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function mapSyncLog(row: SyncLogRow): SyncLog {
+  return {
+    id: row.id,
+    storeId: row.store_id,
+    workspaceId: row.workspace_id,
+    provider: row.provider,
+    status: row.status,
+    fetchedCount: row.fetched_count,
+    createdCount: row.created_count,
+    updatedCount: row.updated_count,
+    skippedCount: row.skipped_count,
+    errorSummary: row.error_summary,
+    startedAt: row.started_at,
+    finishedAt: row.finished_at,
+  };
+}
+
+// Until `database.types.ts` is regenerated after pushing the new migration,
+// narrow untyped access to this single helper.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function untyped(client: unknown): any {
+  return client;
+}
+
+function toStoreCredentials(input: ConnectStoreInput): StoreCredentials {
+  if (input.provider === "shopify") {
+    return { provider: "shopify", credentials: input.credentials };
+  }
+  if (input.provider === "woocommerce") {
+    return { provider: "woocommerce", credentials: input.credentials };
+  }
+  return { provider: "mock", credentials: input.credentials };
+}
+
+function handleConnectorError(error: unknown): never {
+  if (error instanceof StoreConnectorError) {
+    if (error.code === "auth_failed" || error.code === "invalid_response") {
+      throw new ValidationError(error.message);
+    }
+    throw new Error(error.message, { cause: error });
+  }
+  throw error;
+}
+
+async function assertStoreOwned(auth: SellerContext, workspaceId: string, storeId: string): Promise<StoreRow> {
+  const { data, error } = await untyped(auth.db)
+    .from("connected_stores")
+    .select(STORE_PUBLIC_COLUMNS)
+    .eq("id", storeId)
+    .eq("workspace_id", workspaceId)
+    .maybeSingle();
+  if (error) throw new Error(error.message, { cause: error });
+  if (!data) throw new NotFoundError("Store not found.");
+  return data as StoreRow;
+}
+
+async function loadEncryptedCredentials(storeId: string, workspaceId: string): Promise<StoreCredentials> {
+  const admin = createApiSupabaseAdminClient();
+  const { data, error } = await untyped(admin)
+    .from("connected_stores")
+    .select("credentials_enc")
+    .eq("id", storeId)
+    .eq("workspace_id", workspaceId)
+    .maybeSingle();
+  if (error) throw new Error(error.message, { cause: error });
+  if (!data?.credentials_enc) throw new NotFoundError("Store credentials not found.");
+  return decryptStoreCredentials(data.credentials_enc as string);
+}
+
+export async function listStores(auth: SellerContext, workspaceId: string): Promise<StoreSummary[]> {
+  const { data, error } = await untyped(auth.db)
+    .from("connected_stores")
+    .select(STORE_PUBLIC_COLUMNS)
+    .eq("workspace_id", workspaceId)
+    .order("created_at", { ascending: false });
+  if (error) throw new Error(error.message, { cause: error });
+  return ((data ?? []) as StoreRow[]).map(mapStore);
+}
+
+export async function listSyncLogs(
+  auth: SellerContext,
+  workspaceId: string,
+  storeId?: string,
+  limit = 30,
+): Promise<SyncLog[]> {
+  let query = untyped(auth.db)
+    .from("store_sync_logs")
+    .select(SYNC_LOG_COLUMNS)
+    .eq("workspace_id", workspaceId)
+    .order("started_at", { ascending: false })
+    .limit(Math.min(100, Math.max(1, limit)));
+
+  if (storeId) {
+    query = query.eq("store_id", storeId);
+  }
+  const { data, error } = await query;
+  if (error) throw new Error(error.message, { cause: error });
+  return ((data ?? []) as SyncLogRow[]).map(mapSyncLog);
+}
+
+export async function connectStore(auth: SellerContext, input: ConnectStoreInput): Promise<StoreSummary> {
+  // Verify the workspace belongs to this seller via RLS first.
+  const { data: workspace, error: wsError } = await auth.db
+    .from("workspaces")
+    .select("id")
+    .eq("id", input.workspaceId)
+    .maybeSingle();
+  if (wsError) throw new Error(wsError.message, { cause: wsError });
+  if (!workspace) throw new NotFoundError("Workspace not found.");
+
+  const payload = toStoreCredentials(input);
+  const connector = createStoreConnector(input.storeUrl, payload);
+  const info = await connector.verifyConnection().catch(handleConnectorError);
+
+  const credentialsEnc = encryptStoreCredentials(payload);
+  const credentialHint = buildCredentialHint(payload);
+  const name = input.name?.trim() || info.storeName || input.provider;
+
+  const { data, error } = await untyped(auth.db)
+    .from("connected_stores")
+    .insert({
+      workspace_id: input.workspaceId,
+      seller_id: auth.sellerId,
+      provider: input.provider,
+      name,
+      store_url: input.storeUrl,
+      status: "connected",
+      credentials_enc: credentialsEnc,
+      credential_hint: credentialHint,
+      last_sync_error: null,
+    })
+    .select(STORE_PUBLIC_COLUMNS)
+    .single();
+
+  if (error) {
+    if (error.code === "23505") {
+      throw new ConflictError("This store URL is already connected for this provider.");
+    }
+    throw new Error(error.message, { cause: error });
+  }
+  return mapStore(data as StoreRow);
+}
+
+export async function testStoreConnection(
+  auth: SellerContext,
+  workspaceId: string,
+  storeId: string,
+): Promise<StoreSummary> {
+  const store = await assertStoreOwned(auth, workspaceId, storeId);
+  const payload = await loadEncryptedCredentials(storeId, workspaceId);
+  const connector = createStoreConnector(store.store_url, payload);
+
+  let nextStatus: StoreSummary["status"] = "connected";
+  let lastError: string | null = null;
+  try {
+    await connector.verifyConnection();
+  } catch (error) {
+    nextStatus = "error";
+    lastError = error instanceof Error ? error.message : "Connection check failed.";
+  }
+
+  const { data, error } = await untyped(auth.db)
+    .from("connected_stores")
+    .update({ status: nextStatus, last_sync_error: lastError, updated_at: new Date().toISOString() })
+    .eq("id", storeId)
+    .eq("workspace_id", workspaceId)
+    .select(STORE_PUBLIC_COLUMNS)
+    .single();
+  if (error) throw new Error(error.message, { cause: error });
+  return mapStore(data as StoreRow);
+}
+
+export async function disconnectStore(
+  auth: SellerContext,
+  workspaceId: string,
+  storeId: string,
+): Promise<void> {
+  await assertStoreOwned(auth, workspaceId, storeId);
+  const { error } = await untyped(auth.db)
+    .from("connected_stores")
+    .delete()
+    .eq("id", storeId)
+    .eq("workspace_id", workspaceId);
+  if (error) throw new Error(error.message, { cause: error });
+}
+
+function buildImportErrorSummary(errors: string[]): string | null {
+  if (errors.length === 0) return null;
+  return errors.slice(0, 5).join(" | ").slice(0, 1000);
+}
+
+async function upsertExternalProduct(
+  auth: SellerContext,
+  store: StoreRow,
+  product: NormalizedExternalProduct,
+): Promise<"created" | "updated" | "skipped"> {
+  if (product.variants.length === 0) return "skipped";
+
+  const { data: existingLinks } = await untyped(auth.db)
+    .from("product_external_links")
+    .select("product_id, variant_id, external_variant_id")
+    .eq("store_id", store.id)
+    .eq("external_product_id", product.externalId);
+
+  const linkList = (existingLinks ?? []) as Array<{
+    product_id: string;
+    variant_id: string;
+    external_variant_id: string;
+  }>;
+
+  if (linkList.length > 0) {
+    const productId = linkList[0]!.product_id;
+    await auth.db
+      .from("products")
+      .update({
+        title: product.title,
+        description: product.description,
+        status: product.status,
+        tags: product.tags,
+      })
+      .eq("id", productId)
+      .eq("workspace_id", store.workspace_id);
+    return "updated";
+  }
+
+  const created = await createProduct(auth, {
+    workspaceId: store.workspace_id,
+    title: product.title,
+    description: product.description,
+    status: product.status,
+    tags: product.tags,
+    categoryIds: [],
+    options: [],
+    images: [],
+    variants: product.variants.map((v, index) => ({
+      title: v.title,
+      sku: v.sku,
+      barcode: null,
+      price: { amountMinor: v.priceAmountMinor, currency: "PKR" },
+      compareAtPrice:
+        v.compareAtAmountMinor !== null
+          ? { amountMinor: v.compareAtAmountMinor, currency: "PKR" }
+          : null,
+      costPrice: null,
+      optionValues: [],
+      quantityOnHand: v.trackInventory ? (v.quantityOnHand ?? 0) : null,
+      trackInventory: v.trackInventory,
+      lowStockThreshold: 3,
+      position: index,
+      status: "active",
+    })),
+  });
+
+  const links = created.variants
+    .map((variant, index) => {
+      const ext = product.variants[index];
+      if (!ext) return null;
+      return {
+        store_id: store.id,
+        workspace_id: store.workspace_id,
+        seller_id: auth.sellerId,
+        external_product_id: product.externalId,
+        external_variant_id: ext.externalId,
+        product_id: created.id,
+        variant_id: variant.id,
+      };
+    })
+    .filter(Boolean);
+
+  if (links.length > 0) {
+    await untyped(auth.db).from("product_external_links").insert(links);
+  }
+  return "created";
+}
+
+export async function syncStoreProducts(
+  auth: SellerContext,
+  workspaceId: string,
+  storeId: string,
+): Promise<StoreImportSummary> {
+  const store = await assertStoreOwned(auth, workspaceId, storeId);
+  const payload = await loadEncryptedCredentials(storeId, workspaceId);
+  const connector = createStoreConnector(store.store_url, payload);
+
+  const startedAt = new Date().toISOString();
+  const { data: runningLog, error: logErr } = await untyped(auth.db)
+    .from("store_sync_logs")
+    .insert({
+      store_id: store.id,
+      workspace_id: store.workspace_id,
+      seller_id: auth.sellerId,
+      provider: store.provider,
+      status: "running",
+      started_at: startedAt,
+    })
+    .select(SYNC_LOG_COLUMNS)
+    .single();
+  if (logErr) throw new Error(logErr.message, { cause: logErr });
+
+  let fetchedCount = 0;
+  let createdCount = 0;
+  let updatedCount = 0;
+  let skippedCount = 0;
+  const errors: string[] = [];
+
+  try {
+    const externalProducts = await connector.fetchProducts({ limit: 200 });
+    fetchedCount = externalProducts.length;
+
+    for (const product of externalProducts) {
+      try {
+        const outcome = await upsertExternalProduct(auth, store, product);
+        if (outcome === "created") createdCount += 1;
+        else if (outcome === "updated") updatedCount += 1;
+        else skippedCount += 1;
+      } catch (error) {
+        skippedCount += 1;
+        const msg = error instanceof Error ? error.message : "Import failed.";
+        errors.push(`${product.title}: ${msg}`);
+      }
+    }
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : "Could not fetch products.";
+    errors.push(msg);
+  }
+
+  const finishedAt = new Date().toISOString();
+  const status: SyncLog["status"] =
+    fetchedCount === 0 && errors.length > 0
+      ? "failed"
+      : errors.length > 0
+        ? "partial"
+        : "succeeded";
+  const errorSummary = buildImportErrorSummary(errors);
+
+  const { data: finalLog, error: finLogErr } = await untyped(auth.db)
+    .from("store_sync_logs")
+    .update({
+      status,
+      fetched_count: fetchedCount,
+      created_count: createdCount,
+      updated_count: updatedCount,
+      skipped_count: skippedCount,
+      error_summary: errorSummary,
+      finished_at: finishedAt,
+    })
+    .eq("id", (runningLog as SyncLogRow).id)
+    .select(SYNC_LOG_COLUMNS)
+    .single();
+  if (finLogErr) throw new Error(finLogErr.message, { cause: finLogErr });
+
+  const { count: linkedCount } = await untyped(auth.db)
+    .from("product_external_links")
+    .select("product_id", { count: "exact", head: true })
+    .eq("store_id", store.id);
+
+  const { data: updatedStore, error: storeErr } = await untyped(auth.db)
+    .from("connected_stores")
+    .update({
+      status: status === "failed" ? "error" : "connected",
+      product_count: typeof linkedCount === "number" ? linkedCount : createdCount + updatedCount,
+      last_synced_at: finishedAt,
+      last_sync_error: errorSummary,
+      updated_at: finishedAt,
+    })
+    .eq("id", store.id)
+    .eq("workspace_id", store.workspace_id)
+    .select(STORE_PUBLIC_COLUMNS)
+    .single();
+  if (storeErr) throw new Error(storeErr.message, { cause: storeErr });
+
+  return {
+    store: mapStore(updatedStore as StoreRow),
+    log: mapSyncLog(finalLog as SyncLogRow),
+  };
+}
