@@ -35,6 +35,8 @@ import {
 } from "@/lib/api/stores";
 import { cn } from "@/lib/utils";
 
+import { SyncGroupsCard } from "./sync-groups";
+
 const PROVIDER_META: Record<StoreProvider, { label: string; color: string }> = {
   shopify: { label: "Shopify", color: "text-emerald-600" },
   woocommerce: { label: "WooCommerce", color: "text-violet-600" },
@@ -365,6 +367,8 @@ export function ConnectedStores() {
           )}
         </CardContent>
       </Card>
+
+      {workspaceId && !loading ? <SyncGroupsCard workspaceId={workspaceId} stores={stores} /> : null}
 
       {logs.length > 0 ? (
         <Card>

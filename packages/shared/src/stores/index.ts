@@ -156,3 +156,37 @@ export const storeImportSummarySchema = z.object({
   log: syncLogSchema,
 });
 export type StoreImportSummary = z.infer<typeof storeImportSummarySchema>;
+
+export const createSyncGroupInputSchema = z.object({
+  workspaceId: z.uuid(),
+  name: z.string().trim().min(1, "Group name is required.").max(120),
+  storeIds: z.array(z.uuid()).min(1, "Select at least one store."),
+  variantIds: z.array(z.uuid()).min(1, "Select at least one product option."),
+  pushOnOrderConfirm: z.boolean().default(true),
+});
+export type CreateSyncGroupInput = z.infer<typeof createSyncGroupInputSchema>;
+
+export const syncGroupSchema = z.object({
+  id: z.uuid(),
+  workspaceId: z.uuid(),
+  name: z.string(),
+  isActive: z.boolean(),
+  pushOnOrderConfirm: z.boolean(),
+  storeIds: z.array(z.uuid()),
+  variantIds: z.array(z.uuid()),
+  lastSyncedAt: z.string().nullable(),
+  lastSyncSummary: z.string().nullable(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type SyncGroup = z.infer<typeof syncGroupSchema>;
+
+export const syncGroupPushResultSchema = z.object({
+  groupId: z.uuid(),
+  updated: z.number().int().min(0),
+  skipped: z.number().int().min(0),
+  failed: z.number().int().min(0),
+  summary: z.string(),
+  errors: z.array(z.string()),
+});
+export type SyncGroupPushResult = z.infer<typeof syncGroupPushResultSchema>;

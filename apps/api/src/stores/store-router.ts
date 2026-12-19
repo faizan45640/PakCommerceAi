@@ -1,4 +1,8 @@
-import { connectStoreInputSchema, shopifyShopDomainSchema } from "@pakcommerce/shared";
+import {
+  connectStoreInputSchema,
+  createSyncGroupInputSchema,
+  shopifyShopDomainSchema,
+} from "@pakcommerce/shared";
 import express, { Router } from "express";
 import { z } from "zod";
 
@@ -14,6 +18,12 @@ import {
   startWooCommerceOAuth,
 } from "./woocommerce-oauth-service.js";
 import { enqueueStoreSync } from "../queue/store-sync-queue.js";
+import {
+  createSyncGroup,
+  deleteSyncGroup,
+  listSyncGroups,
+  pushSyncGroupInventory,
+} from "./sync-group-service.js";
 import {
   connectStore,
   disconnectStore,
@@ -145,6 +155,49 @@ storeRouter.get("/sync-logs", async (request, response, next) => {
     const limit =
       request.query.limit !== undefined ? Number(request.query.limit) : 30;
     response.json({ data: await listSyncLogs(auth, workspaceId, storeId, limit) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+storeRouter.get("/sync-groups", async (request, response, next) => {
+  try {
+    const auth = sellerContext(request);
+    const { workspaceId } = parseOrThrow(workspaceQuerySchema, request.query, "sync groups query");
+    response.json({ data: await listSyncGroups(auth, workspaceId) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+storeRouter.post("/sync-groups", async (request, response, next) => {
+  try {
+    const auth = sellerContext(request);
+    const input = parseOrThrow(createSyncGroupInputSchema, request.body, "create sync group");
+    response.status(201).json({ data: await createSyncGroup(auth, input) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+storeRouter.post("/sync-groups/:groupId/push", async (request, response, next) => {
+  try {
+    const auth = sellerContext(request);
+    const groupId = parseOrThrow(idSchema, request.params.groupId, "sync group id");
+    const { workspaceId } = parseOrThrow(workspaceQuerySchema, request.query, "sync group query");
+    response.json({ data: await pushSyncGroupInventory(auth, workspaceId, groupId) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+storeRouter.delete("/sync-groups/:groupId", async (request, response, next) => {
+  try {
+    const auth = sellerContext(request);
+    const groupId = parseOrThrow(idSchema, request.params.groupId, "sync group id");
+    const { workspaceId } = parseOrThrow(workspaceQuerySchema, request.query, "sync group query");
+    await deleteSyncGroup(auth, workspaceId, groupId);
+    response.status(204).end();
   } catch (error) {
     next(error);
   }
