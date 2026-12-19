@@ -80,7 +80,7 @@ describe("Shopify OAuth token helpers", () => {
       redirectUri: "https://api.example.com/api/v1/stores/shopify/callback",
       state: "nonce_abc",
     });
-    expect(url).toContain("https://demo.myshopify.com/admin/oauth/authorize?");
+    expect(url).toContain("https://admin.shopify.com/store/demo/oauth/authorize?");
     expect(url).toContain("client_id=cid_123");
     expect(url).toContain("state=nonce_abc");
   });

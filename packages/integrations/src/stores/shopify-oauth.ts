@@ -5,7 +5,7 @@ import type { ShopifyCredentials } from "@pakcommerce/shared";
 import { StoreConnectorError } from "./types.js";
 
 export const SHOPIFY_DEFAULT_API_VERSION = "2026-01";
-export const SHOPIFY_DEFAULT_SCOPES = "read_products,read_inventory,write_inventory,read_orders";
+export const SHOPIFY_DEFAULT_SCOPES = "read_products,read_inventory,write_inventory,read_locations,read_orders";
 export const SHOPIFY_REQUIRED_WEBHOOK_TOPICS = [
   "inventory_levels/update",
   "orders/create",
@@ -97,13 +97,15 @@ export function buildShopifyAuthorizeUrl(params: {
   scopes?: string;
 }): string {
   const shop = normalizeShopifyShopDomain(params.shop);
+  const handle = shop.replace(/\.myshopify\.com$/, "");
   const query = new URLSearchParams({
     client_id: params.clientId,
     scope: params.scopes ?? SHOPIFY_DEFAULT_SCOPES,
     redirect_uri: params.redirectUri,
     state: params.state,
   });
-  return `https://${shop}/admin/oauth/authorize?${query.toString()}`;
+  // Direct admin.shopify.com URL avoids the extra *.myshopify.com 302 hop that can stall in Firefox.
+  return `https://admin.shopify.com/store/${handle}/oauth/authorize?${query.toString()}`;
 }
 
 function toShopifyCredentials(
