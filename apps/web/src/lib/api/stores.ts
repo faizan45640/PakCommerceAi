@@ -5,6 +5,7 @@ import type {
   StoreImportSummary,
   StoreSummary,
   SyncLog,
+  WooCommerceInstallResponse,
 } from "@pakcommerce/shared";
 
 import { apiFetch } from "./api-client";
@@ -13,6 +14,17 @@ export async function startShopifyOAuth(workspaceId: string, shop: string): Prom
   const params = new URLSearchParams({ workspaceId, shop, mode: "json" }).toString();
   const response = await apiFetch<ApiDataResponse<ShopifyInstallResponse>>(
     `/api/v1/stores/shopify/install?${params}`,
+  );
+  return response.data;
+}
+
+export async function startWooCommerceOAuth(
+  workspaceId: string,
+  storeUrl: string,
+): Promise<WooCommerceInstallResponse> {
+  const params = new URLSearchParams({ workspaceId, storeUrl, mode: "json" }).toString();
+  const response = await apiFetch<ApiDataResponse<WooCommerceInstallResponse>>(
+    `/api/v1/stores/woocommerce/install?${params}`,
   );
   return response.data;
 }

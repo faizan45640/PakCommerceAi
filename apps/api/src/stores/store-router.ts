@@ -1,5 +1,5 @@
 import { connectStoreInputSchema, shopifyShopDomainSchema } from "@pakcommerce/shared";
-import { Router } from "express";
+import express, { Router } from "express";
 import { z } from "zod";
 
 import { parseOrThrow } from "../lib/parse-or-throw.js";
@@ -9,6 +9,10 @@ import {
   resolveWebAppUrl,
   startShopifyOAuth,
 } from "./shopify-oauth-service.js";
+import {
+  completeWooCommerceOAuthCallback,
+  startWooCommerceOAuth,
+} from "./woocommerce-oauth-service.js";
 import {
   connectStore,
   disconnectStore,
@@ -22,6 +26,11 @@ const workspaceQuerySchema = z.object({ workspaceId: z.uuid() });
 const shopifyInstallQuerySchema = z.object({
   workspaceId: z.uuid(),
   shop: shopifyShopDomainSchema,
+  mode: z.enum(["json", "redirect"]).optional(),
+});
+const woocommerceInstallQuerySchema = z.object({
+  workspaceId: z.uuid(),
+  storeUrl: z.string().trim().min(1).max(300),
   mode: z.enum(["json", "redirect"]).optional(),
 });
 const idSchema = z.uuid();
@@ -55,7 +64,45 @@ shopifyOAuthCallbackRouter.get("/callback", async (request, response) => {
   }
 });
 
+/**
+ * Public WooCommerce Application Auth callback — WooCommerce POSTs generated
+ * consumer_key/consumer_secret directly to this URL with `user_id` (our single-use nonce).
+ */
+export const woocommerceOAuthCallbackRouter = Router();
+
+woocommerceOAuthCallbackRouter.post("/callback", express.json(), async (request, response, next) => {
+  try {
+    const body =
+      request.body && typeof request.body === "object"
+        ? (request.body as Record<string, unknown>)
+        : {};
+    const result = await completeWooCommerceOAuthCallback(body, request);
+    response.status(200).json({ ok: true, data: result });
+  } catch (error) {
+    next(error);
+  }
+});
+
 export const storeRouter = Router();
+
+storeRouter.get("/woocommerce/install", async (request, response, next) => {
+  try {
+    const auth = sellerContext(request);
+    const { workspaceId, storeUrl, mode } = parseOrThrow(
+      woocommerceInstallQuerySchema,
+      request.query,
+      "woocommerce install query",
+    );
+    const result = await startWooCommerceOAuth(auth, workspaceId, storeUrl, request);
+    if (mode === "json" || request.get("Accept")?.includes("application/json")) {
+      response.json({ data: result });
+      return;
+    }
+    response.redirect(302, result.installUrl);
+  } catch (error) {
+    next(error);
+  }
+});
 
 storeRouter.get("/shopify/install", async (request, response, next) => {
   try {

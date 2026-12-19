@@ -74,6 +74,12 @@ export const shopifyInstallResponseSchema = z.object({
 });
 export type ShopifyInstallResponse = z.infer<typeof shopifyInstallResponseSchema>;
 
+export const woocommerceInstallResponseSchema = z.object({
+  installUrl: z.string().url(),
+  storeUrl: httpsUrlSchema,
+});
+export type WooCommerceInstallResponse = z.infer<typeof woocommerceInstallResponseSchema>;
+
 export const woocommerceCredentialsSchema = z.object({
   consumerKey: z.string().trim().min(6, "Consumer key is required.").max(300),
   consumerSecret: z.string().trim().min(6, "Consumer secret is required.").max(300),
