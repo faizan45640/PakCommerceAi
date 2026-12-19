@@ -11,6 +11,7 @@ import {
   decryptStoreCredentials,
   encryptStoreCredentials,
   StoreConnectorError,
+  type CreateStoreConnectorOptions,
   type NormalizedExternalProduct,
   type StoreCredentials,
 } from "@pakcommerce/integrations/stores";
@@ -144,6 +145,35 @@ async function loadEncryptedCredentials(storeId: string, workspaceId: string): P
   return decryptStoreCredentials(data.credentials_enc as string);
 }
 
+/** Provides Shopify 2026 expiring-token refresh wiring that persists rotated tokens encrypted. */
+export function buildShopifyConnectorOptions(
+  storeId: string,
+  workspaceId: string,
+): CreateStoreConnectorOptions {
+  const clientId = process.env.SHOPIFY_CLIENT_ID?.trim() || "";
+  const clientSecret = process.env.SHOPIFY_CLIENT_SECRET?.trim() || "";
+  if (!clientId || !clientSecret) return {};
+
+  return {
+    shopify: {
+      oauthConfig: { clientId, clientSecret },
+      onCredentialsRefreshed: async (nextCredentials) => {
+        const nextPayload: StoreCredentials = { provider: "shopify", credentials: nextCredentials };
+        const admin = createApiSupabaseAdminClient();
+        await untyped(admin)
+          .from("connected_stores")
+          .update({
+            credentials_enc: encryptStoreCredentials(nextPayload),
+            credential_hint: buildCredentialHint(nextPayload),
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", storeId)
+          .eq("workspace_id", workspaceId);
+      },
+    },
+  };
+}
+
 export async function listStores(auth: SellerContext, workspaceId: string): Promise<StoreSummary[]> {
   const { data, error } = await untyped(auth.db)
     .from("connected_stores")
@@ -225,7 +255,12 @@ export async function testStoreConnection(
 ): Promise<StoreSummary> {
   const store = await assertStoreOwned(auth, workspaceId, storeId);
   const payload = await loadEncryptedCredentials(storeId, workspaceId);
-  const connector = createStoreConnector(store.store_url, payload);
+  const connector = createStoreConnector(
+    store.store_url,
+    payload,
+    fetch,
+    buildShopifyConnectorOptions(storeId, workspaceId),
+  );
 
   let nextStatus: StoreSummary["status"] = "connected";
   let lastError: string | null = null;
@@ -308,7 +343,17 @@ async function upsertExternalProduct(
     tags: product.tags,
     categoryIds: [],
     options: [],
-    images: [],
+    images: product.imageUrl
+      ? [
+          {
+            url: product.imageUrl,
+            altText: product.title.slice(0, 160),
+            position: 0,
+            isPrimary: true,
+            source: { provider: store.provider, externalId: product.externalId },
+          },
+        ]
+      : [],
     variants: product.variants.map((v, index) => ({
       title: v.title,
       sku: v.sku,
@@ -350,6 +395,23 @@ async function upsertExternalProduct(
   return "created";
 }
 
+/**
+ * Runs a product sync on behalf of a verified server flow (e.g., Shopify OAuth callback)
+ * where the caller already verified workspace/seller ownership via a single-use state nonce.
+ */
+export async function syncStoreProductsByService(
+  storeId: string,
+  workspaceId: string,
+  sellerId: string,
+): Promise<StoreImportSummary> {
+  const admin = createApiSupabaseAdminClient();
+  const serviceAuth = {
+    db: admin,
+    sellerId,
+  } as unknown as SellerContext;
+  return syncStoreProducts(serviceAuth, workspaceId, storeId);
+}
+
 export async function syncStoreProducts(
   auth: SellerContext,
   workspaceId: string,
@@ -357,7 +419,12 @@ export async function syncStoreProducts(
 ): Promise<StoreImportSummary> {
   const store = await assertStoreOwned(auth, workspaceId, storeId);
   const payload = await loadEncryptedCredentials(storeId, workspaceId);
-  const connector = createStoreConnector(store.store_url, payload);
+  const connector = createStoreConnector(
+    store.store_url,
+    payload,
+    fetch,
+    buildShopifyConnectorOptions(storeId, workspaceId),
+  );
 
   const startedAt = new Date().toISOString();
   const { data: runningLog, error: logErr } = await untyped(auth.db)

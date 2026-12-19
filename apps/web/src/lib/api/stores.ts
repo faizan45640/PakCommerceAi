@@ -1,12 +1,21 @@
 import type {
   ApiDataResponse,
   ConnectStoreInput,
+  ShopifyInstallResponse,
   StoreImportSummary,
   StoreSummary,
   SyncLog,
 } from "@pakcommerce/shared";
 
 import { apiFetch } from "./api-client";
+
+export async function startShopifyOAuth(workspaceId: string, shop: string): Promise<ShopifyInstallResponse> {
+  const params = new URLSearchParams({ workspaceId, shop, mode: "json" }).toString();
+  const response = await apiFetch<ApiDataResponse<ShopifyInstallResponse>>(
+    `/api/v1/stores/shopify/install?${params}`,
+  );
+  return response.data;
+}
 
 export async function fetchStores(workspaceId: string): Promise<StoreSummary[]> {
   const query = new URLSearchParams({ workspaceId }).toString();

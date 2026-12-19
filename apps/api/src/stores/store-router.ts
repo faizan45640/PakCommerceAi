@@ -1,9 +1,14 @@
-import { connectStoreInputSchema } from "@pakcommerce/shared";
+import { connectStoreInputSchema, shopifyShopDomainSchema } from "@pakcommerce/shared";
 import { Router } from "express";
 import { z } from "zod";
 
 import { parseOrThrow } from "../lib/parse-or-throw.js";
 import { sellerContext } from "../middleware/seller-context.js";
+import {
+  completeShopifyOAuthCallback,
+  resolveWebAppUrl,
+  startShopifyOAuth,
+} from "./shopify-oauth-service.js";
 import {
   connectStore,
   disconnectStore,
@@ -14,9 +19,62 @@ import {
 } from "./store-service.js";
 
 const workspaceQuerySchema = z.object({ workspaceId: z.uuid() });
+const shopifyInstallQuerySchema = z.object({
+  workspaceId: z.uuid(),
+  shop: shopifyShopDomainSchema,
+  mode: z.enum(["json", "redirect"]).optional(),
+});
 const idSchema = z.uuid();
 
+/**
+ * Public OAuth callback router — mounted BEFORE `requireAuth` in `app.ts`
+ * because Shopify redirects the browser without a Supabase bearer token.
+ * Protected by strict *.myshopify.com validation, HMAC verification, and
+ * single-use DB state nonce bound to the logged-in workspace.
+ */
+export const shopifyOAuthCallbackRouter = Router();
+
+shopifyOAuthCallbackRouter.get("/callback", async (request, response) => {
+  const webUrl = resolveWebAppUrl();
+  try {
+    const result = await completeShopifyOAuthCallback(request.query, request);
+    const params = new URLSearchParams({
+      shopify: "connected",
+      storeId: result.storeId,
+      shop: result.shop,
+    });
+    response.redirect(302, `${webUrl}/dashboard/settings?${params.toString()}`);
+  } catch (error) {
+    const reason =
+      error instanceof Error ? error.message : "Could not complete Shopify connection.";
+    const params = new URLSearchParams({
+      shopify: "error",
+      reason: reason.slice(0, 200),
+    });
+    response.redirect(302, `${webUrl}/dashboard/settings?${params.toString()}`);
+  }
+});
+
 export const storeRouter = Router();
+
+storeRouter.get("/shopify/install", async (request, response, next) => {
+  try {
+    const auth = sellerContext(request);
+    const { workspaceId, shop, mode } = parseOrThrow(
+      shopifyInstallQuerySchema,
+      request.query,
+      "shopify install query",
+    );
+    const result = await startShopifyOAuth(auth, workspaceId, shop, request);
+    if (mode === "json" || request.get("Accept")?.includes("application/json")) {
+      response.json({ data: result });
+      return;
+    }
+    response.redirect(302, result.installUrl);
+  } catch (error) {
+    next(error);
+  }
+});
 
 storeRouter.get("/", async (request, response, next) => {
   try {

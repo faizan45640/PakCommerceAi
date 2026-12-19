@@ -11,7 +11,8 @@ import { inventoryRouter } from "./inventory/inventory-router.js";
 import { orderRouter } from "./orders/order-router.js";
 import { productRouter } from "./products/product-router.js";
 import { salesAgentRouter } from "./sales-agent/settings-router.js";
-import { storeRouter } from "./stores/store-router.js";
+import { createShopifyWebhookRouter } from "./stores/shopify-webhook-router.js";
+import { shopifyOAuthCallbackRouter, storeRouter } from "./stores/store-router.js";
 import { workspaceRouter } from "./workspaces/workspace-router.js";
 import { copilotRouter } from "./copilot/copilot-router.js";
 import { createTwilioWebhookRouter } from "./whatsapp/twilio-router.js";
@@ -49,6 +50,11 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
   app.use("/api/v1/webhooks/whatsapp", createWhatsAppWebhookRouter());
   app.use("/api/v1/webhooks/twilio", createTwilioWebhookRouter());
   app.use("/api/v1/webhooks/waha", createWahaWebhookRouter());
+  app.use("/api/v1/webhooks/shopify", createShopifyWebhookRouter());
+
+  // Public Shopify OAuth callback (HMAC + single-use DB state nonce verified).
+  // `/api/v1/stores/shopify/install` falls through to the protected `storeRouter` below.
+  app.use("/api/v1/stores/shopify", shopifyOAuthCallbackRouter);
 
   // Before express.json(): the agent router checks its token first, then parses its
   // own body, so a disabled or unauthenticated surface never reveals a parse error.

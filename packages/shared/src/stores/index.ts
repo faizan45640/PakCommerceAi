@@ -33,15 +33,46 @@ const httpsUrlSchema = z
     { message: "Store URL must be a valid HTTPS address." },
   );
 
+export const shopifyGrantTypeValues = ["static", "oauth", "client_credentials"] as const;
+export const shopifyGrantTypeSchema = z.enum(shopifyGrantTypeValues);
+export type ShopifyGrantType = z.infer<typeof shopifyGrantTypeSchema>;
+
 export const shopifyCredentialsSchema = z.object({
-  accessToken: z.string().trim().min(8, "Access token is required.").max(300),
+  accessToken: z.string().trim().min(8, "Access token is required.").max(500),
   apiVersion: z
     .string()
     .trim()
-    .regex(/^\d{4}-\d{2}$/, "API version must look like 2025-01.")
-    .default("2025-01"),
+    .regex(/^\d{4}-\d{2}$/, "API version must look like 2026-01.")
+    .default("2026-01"),
+  /** 2026 expiring offline/online tokens: optional refresh token & ISO expiry timestamp. */
+  refreshToken: z.string().trim().min(1).max(500).nullable().optional(),
+  expiresAt: z.string().trim().min(1).max(64).nullable().optional(),
+  grantType: shopifyGrantTypeSchema.optional(),
+  scopes: z.string().trim().max(500).nullable().optional(),
 });
 export type ShopifyCredentials = z.infer<typeof shopifyCredentialsSchema>;
+
+export const shopifyShopDomainSchema = z
+  .string()
+  .trim()
+  .min(1, "Shopify store domain is required.")
+  .max(255)
+  .transform((raw) =>
+    raw
+      .replace(/^https?:\/\//i, "")
+      .replace(/\/.*$/, "")
+      .toLowerCase(),
+  )
+  .refine(
+    (domain) => /^[a-z0-9][a-z0-9-]*\.myshopify\.com$/.test(domain),
+    { message: "Shop must be a valid *.myshopify.com domain." },
+  );
+
+export const shopifyInstallResponseSchema = z.object({
+  installUrl: z.string().url(),
+  shop: shopifyShopDomainSchema,
+});
+export type ShopifyInstallResponse = z.infer<typeof shopifyInstallResponseSchema>;
 
 export const woocommerceCredentialsSchema = z.object({
   consumerKey: z.string().trim().min(6, "Consumer key is required.").max(300),

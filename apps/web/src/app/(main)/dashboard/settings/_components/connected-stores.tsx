@@ -28,6 +28,7 @@ import {
   disconnectStore,
   fetchStores,
   fetchSyncLogs,
+  startShopifyOAuth,
   syncStoreProducts,
   testStoreConnection,
 } from "@/lib/api/stores";
@@ -75,6 +76,7 @@ export function ConnectedStores() {
   const [storeName, setStoreName] = React.useState("");
   const [storeUrl, setStoreUrl] = React.useState("");
   const [accessToken, setAccessToken] = React.useState("");
+  const [shopifyManual, setShopifyManual] = React.useState(false);
   const [consumerKey, setConsumerKey] = React.useState("");
   const [consumerSecret, setConsumerSecret] = React.useState("");
   const [connecting, setConnecting] = React.useState(false);
@@ -83,6 +85,26 @@ export function ConnectedStores() {
     const [nextStores, nextLogs] = await Promise.all([fetchStores(wsId), fetchSyncLogs(wsId)]);
     setStores(nextStores);
     setLogs(nextLogs);
+  }, []);
+
+  React.useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const shopifyStatus = params.get("shopify");
+    if (!shopifyStatus) return;
+
+    if (shopifyStatus === "connected") {
+      const shop = params.get("shop");
+      toast.success(shop ? `Shopify store ${shop} connected & initial import started!` : "Shopify store connected!");
+    } else if (shopifyStatus === "error") {
+      toast.error(params.get("reason") || "Could not complete Shopify connection.");
+    }
+
+    params.delete("shopify");
+    params.delete("storeId");
+    params.delete("shop");
+    params.delete("reason");
+    const nextSearch = params.toString();
+    window.history.replaceState({}, "", `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}`);
   }, []);
 
   React.useEffect(() => {
@@ -117,6 +139,12 @@ export function ConnectedStores() {
     if (!workspaceId || connecting) return;
     setConnecting(true);
     try {
+      if (provider === "shopify" && !shopifyManual) {
+        const { installUrl } = await startShopifyOAuth(workspaceId, storeUrl.trim());
+        window.location.assign(installUrl);
+        return;
+      }
+
       const created =
         provider === "shopify"
           ? await connectStore({
@@ -124,7 +152,7 @@ export function ConnectedStores() {
               provider: "shopify",
               name: storeName.trim() || undefined,
               storeUrl: storeUrl.trim(),
-              credentials: { accessToken: accessToken.trim(), apiVersion: "2025-01" },
+              credentials: { accessToken: accessToken.trim(), apiVersion: "2026-01", grantType: "static" },
             })
           : provider === "woocommerce"
             ? await connectStore({
@@ -396,16 +424,31 @@ export function ConnectedStores() {
             )}
 
             {provider === "shopify" ? (
-              <div className="space-y-1.5">
-                <Label htmlFor="shopify-token" className="text-xs">Admin API Access Token</Label>
-                <Input
-                  id="shopify-token"
-                  type="password"
-                  required
-                  value={accessToken}
-                  onChange={(e) => setAccessToken(e.target.value)}
-                  placeholder="shpat_…"
-                />
+              <div className="space-y-2.5">
+                {!shopifyManual ? (
+                  <p className="rounded-lg border border-emerald-600/20 bg-emerald-500/5 p-3 text-muted-foreground text-xs">
+                    We&apos;ll redirect you to Shopify to approve read/inventory access securely (PKR stores only). No token copying required.
+                  </p>
+                ) : (
+                  <div className="space-y-1.5">
+                    <Label htmlFor="shopify-token" className="text-xs">Admin API Access Token</Label>
+                    <Input
+                      id="shopify-token"
+                      type="password"
+                      required
+                      value={accessToken}
+                      onChange={(e) => setAccessToken(e.target.value)}
+                      placeholder="shpat_…"
+                    />
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShopifyManual((prev) => !prev)}
+                  className="text-muted-foreground text-xs underline-offset-4 hover:text-foreground hover:underline"
+                >
+                  {shopifyManual ? "Use 1-click Shopify OAuth instead" : "Use manual Admin API token instead"}
+                </button>
               </div>
             ) : null}
 
@@ -441,7 +484,13 @@ export function ConnectedStores() {
                 Cancel
               </Button>
               <Button type="submit" size="sm" disabled={connecting}>
-                {connecting ? "Verifying…" : "Verify & Connect"}
+                {connecting
+                  ? provider === "shopify" && !shopifyManual
+                    ? "Redirecting…"
+                    : "Verifying…"
+                  : provider === "shopify" && !shopifyManual
+                    ? "Connect with Shopify"
+                    : "Verify & Connect"}
               </Button>
             </DialogFooter>
           </form>
