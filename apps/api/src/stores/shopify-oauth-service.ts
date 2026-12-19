@@ -9,6 +9,7 @@ import {
   exchangeShopifyCodeForToken,
   normalizeShopifyShopDomain,
   registerShopifyWebhooks,
+  requestShopifyClientCredentialsToken,
   SHOPIFY_DEFAULT_API_VERSION,
   SHOPIFY_REQUIRED_WEBHOOK_TOPICS,
   StoreConnectorError,
@@ -204,13 +205,34 @@ export async function completeShopifyOAuthCallback(
     throw error;
   }
 
-  const payload: StoreCredentials = { provider: "shopify", credentials };
-  const connector = createStoreConnector(storeUrl, payload);
-  const info = await connector.verifyConnection().catch((error: unknown) => {
-    throw new ValidationError(
-      error instanceof Error ? error.message : "Could not verify Shopify store details.",
-    );
-  });
+  let payload: StoreCredentials = { provider: "shopify", credentials };
+  let connector = createStoreConnector(storeUrl, payload);
+  let info;
+  try {
+    info = await connector.verifyConnection();
+  } catch (error) {
+    // 2026 Dev Dashboard fallback: if the exchanged code token is rejected (401/403),
+    // try client_credentials for same-org dev stores before failing.
+    if (error instanceof StoreConnectorError && error.code === "auth_failed") {
+      try {
+        credentials = await requestShopifyClientCredentialsToken({
+          shop,
+          clientId,
+          clientSecret,
+          apiVersion: SHOPIFY_DEFAULT_API_VERSION,
+        });
+        payload = { provider: "shopify", credentials };
+        connector = createStoreConnector(storeUrl, payload);
+        info = await connector.verifyConnection();
+      } catch {
+        throw new ValidationError(error.message);
+      }
+    } else {
+      throw new ValidationError(
+        error instanceof Error ? error.message : "Could not verify Shopify store details.",
+      );
+    }
+  }
 
   // UC-01 / DD-14: PKR-only guard before activating the connection.
   const storeCurrency = info.currency?.trim().toUpperCase() || null;
