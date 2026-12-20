@@ -4,6 +4,7 @@ import express from "express";
 import { requireAuth } from "./middleware/auth.js";
 import { supabaseTokenVerifier } from "./middleware/verify-supabase-token.js";
 import { errorHandler } from "./middleware/error-handler.js";
+import { approvalRouter } from "./approvals/approval-router.js";
 import { categoryRouter } from "./categories/category-router.js";
 import { customerRouter } from "./customers/customer-router.js";
 import { conversationRouter } from "./conversations/conversation-router.js";
@@ -87,6 +88,7 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
   app.use("/api/v1/sales-agent", requireAuth(supabaseTokenVerifier), salesAgentRouter);
   app.use("/api/v1/stores", requireAuth(supabaseTokenVerifier), storeRouter);
   app.use("/api/v1/orders", requireAuth(supabaseTokenVerifier), orderRouter);
+  app.use("/api/v1/approvals", requireAuth(supabaseTokenVerifier), approvalRouter);
   app.use("/api/v1/workspaces", requireAuth(supabaseTokenVerifier), workspaceRouter);
 
   app.use(
