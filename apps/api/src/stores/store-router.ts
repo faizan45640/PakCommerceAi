@@ -82,7 +82,7 @@ shopifyOAuthCallbackRouter.get("/callback", async (request, response) => {
       storeId: result.storeId,
       shop: result.shop,
     });
-    response.redirect(302, `${webUrl}/dashboard/settings?${params.toString()}`);
+    response.redirect(302, `${webUrl}/dashboard/store-sync?${params.toString()}`);
   } catch (error) {
     const reason =
       error instanceof Error ? error.message : "Could not complete Shopify connection.";
@@ -90,7 +90,7 @@ shopifyOAuthCallbackRouter.get("/callback", async (request, response) => {
       shopify: "error",
       reason: reason.slice(0, 200),
     });
-    response.redirect(302, `${webUrl}/dashboard/settings?${params.toString()}`);
+    response.redirect(302, `${webUrl}/dashboard/store-sync?${params.toString()}`);
   }
 });
 
