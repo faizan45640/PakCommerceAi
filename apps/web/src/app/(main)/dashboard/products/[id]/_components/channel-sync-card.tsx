@@ -27,6 +27,7 @@ import {
   toggleProductChannelSync,
   type ProductChannelStatus,
 } from "@/lib/api/stores";
+import { stockSentMessage } from "@/lib/store-sync/sync-log-copy";
 import { cn } from "@/lib/utils";
 
 import { PROVIDER_LABELS, ProviderIcon } from "@/components/store-sync/store-provider";
@@ -35,10 +36,6 @@ interface ChannelSyncCardProps {
   workspaceId: string;
   productId: string;
   onStockChanged?: () => void;
-}
-
-function options(count: number) {
-  return `${count} ${count === 1 ? "option" : "options"}`;
 }
 
 /** Where this product is listed, whether its stock follows PakCommerce there, and any conflict to settle. */
@@ -86,18 +83,11 @@ export function ChannelSyncCard({ workspaceId, productId, onStockChanged }: Chan
     setBusyStoreId(channel.storeId);
     try {
       const result = await syncSingleProduct(workspaceId, productId, [channel.storeId]);
-      if (result.failed > 0) {
-        toast.warning(
-          `${channel.storeName}: ${options(result.failed)} could not be sent.${result.errors[0] ? ` ${result.errors[0]}` : ""}`,
-        );
-      } else if (result.updated === 0) {
-        toast.info(`Nothing was sent: this product's options aren't linked on ${channel.storeName}.`);
-      } else {
-        toast.success(`Sent current stock for ${options(result.updated)} to ${channel.storeName}.`);
-      }
+      const { text, tone } = stockSentMessage(result, channel.storeName);
+      toast[tone](text);
       await load();
     } catch (err) {
-      toast.error(err instanceof ApiRequestError ? err.message : "Could not send stock.");
+      toast.error(err instanceof ApiRequestError ? err.message : `Couldn't send stock to ${channel.storeName}.`);
     } finally {
       setBusyStoreId(null);
     }

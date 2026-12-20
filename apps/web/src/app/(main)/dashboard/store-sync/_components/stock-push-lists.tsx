@@ -3,7 +3,7 @@
 import * as React from "react";
 import { formatDistanceToNow } from "date-fns";
 import { ArrowUpFromLine, ChevronDown, ListChecks, Plus, Trash2 } from "lucide-react";
-import type { StoreSummary, SyncGroup, SyncGroupPushResult } from "@pakcommerce/shared";
+import type { StoreSummary, SyncGroup } from "@pakcommerce/shared";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -22,6 +22,7 @@ import { Label } from "@/components/ui/label";
 import { ApiRequestError } from "@/lib/api/api-client";
 import { fetchProductById, fetchProducts } from "@/lib/api/products";
 import { createSyncGroup, deleteSyncGroup, fetchSyncGroups, pushSyncGroup } from "@/lib/api/stores";
+import { stockSentMessage } from "@/lib/store-sync/sync-log-copy";
 import { cn } from "@/lib/utils";
 
 import { LevelTag } from "./level-tag";
@@ -38,15 +39,6 @@ interface StockPushListsProps {
 
 function plural(count: number, one: string, many = `${one}s`) {
   return `${count} ${count === 1 ? one : many}`;
-}
-
-function pushMessage(name: string, result: SyncGroupPushResult): string {
-  if (result.failed > 0) {
-    const first = result.errors[0] ? ` First problem: ${result.errors[0]}` : "";
-    return `${name}: sent ${plural(result.updated, "item")}, ${result.failed} could not be sent.${first}`;
-  }
-  if (result.updated === 0) return `${name}: nothing to send. These items aren't listed on the chosen stores yet.`;
-  return `${name}: sent the current stock of ${plural(result.updated, "item")}.`;
 }
 
 /**
@@ -153,9 +145,8 @@ export function StockPushListsCard({ workspaceId, stores }: StockPushListsProps)
           g.id === group.id ? { ...g, lastSyncedAt: new Date().toISOString(), lastSyncSummary: result.summary } : g,
         ),
       );
-      const message = pushMessage(group.name, result);
-      if (result.failed > 0) toast.warning(message);
-      else toast.success(message);
+      const { text, tone } = stockSentMessage(result, storeNames(group.storeIds));
+      toast[tone](`${group.name}: ${text}`);
     } catch (err) {
       toast.error(err instanceof ApiRequestError ? err.message : "Could not send stock.");
     } finally {

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Archive, Edit3, Eye, Layers, Package, RefreshCw, Store } from "lucide-react";
+import { Archive, ArrowUpFromLine, Edit3, Eye, Layers, Package, Store } from "lucide-react";
 import { siShopify, siWoo } from "simple-icons";
 import type { ProductListItem } from "@pakcommerce/shared";
 
@@ -266,9 +266,10 @@ export function ProductTable({
                           e.stopPropagation();
                           onSyncProduct(product);
                         }}
-                        title="Sync stock to connected stores"
+                        title="Send stock now to the stores it's listed on"
+                        aria-label={`Send stock for ${product.title} now`}
                       >
-                        <RefreshCw className={cn("size-3.5", syncingProductId === product.id && "animate-spin")} />
+                        <ArrowUpFromLine className={cn("size-3.5", syncingProductId === product.id && "animate-pulse")} />
                       </Button>
                     ) : null}
                     <Button

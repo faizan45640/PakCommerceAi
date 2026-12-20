@@ -2,55 +2,52 @@
 
 import * as React from "react";
 import { formatDistanceToNow } from "date-fns";
-import { CheckCircle2, History, Link2, Plug, RefreshCw, Store, Trash2, XCircle } from "lucide-react";
+import { ArrowDownToLine, ArrowRight, CheckCircle2, History, Plug, Store, Trash2, XCircle } from "lucide-react";
 import type { StoreSummary, SyncLog } from "@pakcommerce/shared";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { ApiRequestError } from "@/lib/api/api-client";
 import { disconnectStore, fetchSyncLogs, syncStoreProducts, testStoreConnection } from "@/lib/api/stores";
+import {
+  type ImportTone,
+  importResultSentence,
+  importStatusLabel,
+  importToast,
+  storeConnectionLabel,
+} from "@/lib/store-sync/sync-log-copy";
 import { cn } from "@/lib/utils";
 
 import { PROVIDER_LABELS, ProviderIcon } from "@/components/store-sync/store-provider";
 
-function formatSyncSummary(log: SyncLog): string {
-  if (log.status === "failed") return log.errorSummary || "Could not reach store.";
-  if (log.fetchedCount === 0) return "No products found in store yet";
-  const parts: string[] = [];
-  if (log.createdCount > 0) parts.push(`${log.createdCount} new`);
-  if (log.updatedCount > 0) parts.push(`${log.updatedCount} updated (prices, stock & photos)`);
-  if (log.skippedCount > 0) parts.push(`${log.skippedCount} skipped`);
-  return parts.length > 0 ? parts.join(" · ") : "Everything is up to date";
-}
-
-function formatSyncStatusLabel(status: SyncLog["status"]): string {
-  if (status === "succeeded") return "Done";
-  if (status === "partial") return "Partial";
-  if (status === "failed") return "Issue";
-  return "Syncing";
-}
+const TONE_CLASS: Record<ImportTone, string> = {
+  good: "border-emerald-600/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+  warning: "border-amber-600/40 bg-amber-500/10 text-amber-700 dark:text-amber-300",
+  bad: "border-destructive/40 bg-destructive/10 text-destructive",
+  busy: "bg-muted text-muted-foreground",
+};
 
 function StoreStatusBadge({ status }: { status: StoreSummary["status"] }) {
-  if (status === "connected") {
-    return (
-      <Badge
-        variant="secondary"
-        className="gap-1 border-emerald-600/40 bg-emerald-500/10 text-[10px] text-emerald-700 dark:text-emerald-300"
-      >
-        <CheckCircle2 className="size-3" />
-        Connected
-      </Badge>
-    );
-  }
+  const { label, tone } = storeConnectionLabel(status);
   return (
-    <Badge variant="secondary" className="gap-1 border-destructive/40 bg-destructive/10 text-[10px] text-destructive">
-      <XCircle className="size-3" />
-      {status === "error" ? "Error" : "Disconnected"}
+    <Badge variant="secondary" className={cn("gap-1 text-[10px]", TONE_CLASS[tone])}>
+      {tone === "good" ? <CheckCircle2 className="size-3" /> : <XCircle className="size-3" />}
+      {label}
     </Badge>
   );
 }
+
+type PendingAction = { kind: "import" | "disconnect"; store: StoreSummary };
 
 interface StoresPanelProps {
   workspaceId: string;
@@ -62,6 +59,7 @@ interface StoresPanelProps {
 export function StoresPanel({ workspaceId, stores, onStoresChange, onConnectClick }: StoresPanelProps) {
   const [logs, setLogs] = React.useState<SyncLog[]>([]);
   const [busyId, setBusyId] = React.useState<string | null>(null);
+  const [pending, setPending] = React.useState<PendingAction | null>(null);
 
   React.useEffect(() => {
     let ignore = false;
@@ -75,50 +73,61 @@ export function StoresPanel({ workspaceId, stores, onStoresChange, onConnectClic
     };
   }, [workspaceId]);
 
-  async function handleSync(store: StoreSummary) {
-    if (busyId) return;
+  const storeName = (storeId: string, fallback: SyncLog["provider"]) =>
+    stores.find((s) => s.id === storeId)?.name ?? PROVIDER_LABELS[fallback];
+
+  async function runImport(store: StoreSummary) {
     setBusyId(store.id);
     try {
       const result = await syncStoreProducts(workspaceId, store.id);
       onStoresChange((prev) => prev.map((s) => (s.id === store.id ? result.store : s)));
       setLogs((prev) => [result.log, ...prev].slice(0, 30));
-      toast.success(
-        `Synced ${store.name}: ${result.log.createdCount} added, ${result.log.updatedCount} updated, ${result.log.skippedCount} skipped`,
-      );
+      const message = importToast(store.name, result.log);
+      if (result.log.status === "failed") toast.error(message);
+      else if (result.log.status === "partial") toast.warning(message);
+      else toast.success(message);
     } catch (err) {
-      toast.error(err instanceof ApiRequestError ? err.message : "Sync failed.");
+      toast.error(err instanceof ApiRequestError ? err.message : `Couldn't bring products in from ${store.name}.`);
     } finally {
       setBusyId(null);
     }
   }
 
-  async function handleTest(store: StoreSummary) {
+  async function handleCheck(store: StoreSummary) {
     if (busyId) return;
     setBusyId(store.id);
     try {
       const updated = await testStoreConnection(workspaceId, store.id);
       onStoresChange((prev) => prev.map((s) => (s.id === store.id ? updated : s)));
-      if (updated.status === "connected") toast.success(`${store.name} connection OK`);
-      else toast.error(updated.lastSyncError ?? "Connection failed");
+      if (updated.status === "connected") toast.success(`${store.name} is connected and answering.`);
+      else toast.error(updated.lastSyncError ?? `PakCommerce can't reach ${store.name}. Try connecting it again.`);
     } catch (err) {
-      toast.error(err instanceof ApiRequestError ? err.message : "Connection check failed.");
+      toast.error(err instanceof ApiRequestError ? err.message : "Couldn't check the connection.");
     } finally {
       setBusyId(null);
     }
   }
 
-  async function handleDisconnect(store: StoreSummary) {
-    if (busyId) return;
+  async function runDisconnect(store: StoreSummary) {
     setBusyId(store.id);
     try {
       await disconnectStore(workspaceId, store.id);
       onStoresChange((prev) => prev.filter((s) => s.id !== store.id));
-      toast.success(`${store.name} disconnected`);
+      setLogs((prev) => prev.filter((log) => log.storeId !== store.id));
+      toast.success(`${store.name} is disconnected. Your products are still in PakCommerce.`);
     } catch (err) {
-      toast.error(err instanceof ApiRequestError ? err.message : "Could not disconnect store.");
+      toast.error(err instanceof ApiRequestError ? err.message : "Couldn't disconnect the store.");
     } finally {
       setBusyId(null);
     }
+  }
+
+  async function confirmPending() {
+    if (!pending) return;
+    const { kind, store } = pending;
+    setPending(null);
+    if (kind === "import") await runImport(store);
+    else await runDisconnect(store);
   }
 
   return (
@@ -127,17 +136,12 @@ export function StoresPanel({ workspaceId, stores, onStoresChange, onConnectClic
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-sm">
             <Plug className="size-4 text-muted-foreground" />
-            Connected Stores
+            Your stores
           </CardTitle>
           <CardDescription className="text-xs">
-            Connect Shopify, WooCommerce, or a Demo Store to import products into your central catalog.
+            Stock goes out to these stores by itself. Use &quot;Import products&quot; only when you want to bring a
+            store&apos;s products into PakCommerce.
           </CardDescription>
-          <CardAction>
-            <Button size="sm" className="h-7 gap-1 text-xs" onClick={onConnectClick}>
-              <Link2 className="size-3" />
-              Connect Store
-            </Button>
-          </CardAction>
         </CardHeader>
         <CardContent>
           {stores.length === 0 ? (
@@ -145,10 +149,10 @@ export function StoresPanel({ workspaceId, stores, onStoresChange, onConnectClic
               <Store className="size-6 text-muted-foreground/60" />
               <p className="font-medium text-sm">No stores connected yet</p>
               <p className="max-w-sm text-muted-foreground text-xs">
-                Connect your Shopify or WooCommerce store, or try the Demo Store to test syncing right away.
+                Connect your Shopify or WooCommerce store, or try the Demo Store to see how it works first.
               </p>
               <Button size="sm" variant="outline" className="mt-1 h-7 text-xs" onClick={onConnectClick}>
-                Connect first store
+                Connect your first store
               </Button>
             </div>
           ) : (
@@ -171,44 +175,54 @@ export function StoresPanel({ workspaceId, stores, onStoresChange, onConnectClic
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5 text-muted-foreground text-xs">
                           <span>{PROVIDER_LABELS[store.provider]}</span>
-                          <span>•</span>
+                          <span aria-hidden>•</span>
                           <span>
-                            {store.productCount} {store.productCount === 1 ? "product" : "products"}
+                            {store.productCount} {store.productCount === 1 ? "product" : "products"} linked
                           </span>
-                          <span>•</span>
+                          <span aria-hidden>•</span>
                           <span>
                             {store.lastSyncedAt
-                              ? `Updated ${formatDistanceToNow(new Date(store.lastSyncedAt), { addSuffix: true })}`
-                              : "Not synced yet"}
+                              ? `Last import ${formatDistanceToNow(new Date(store.lastSyncedAt), { addSuffix: true })}`
+                              : "Never imported"}
                           </span>
                         </div>
                         {store.lastSyncError ? (
-                          <p className="mt-0.5 truncate text-[11px] text-destructive">{store.lastSyncError}</p>
+                          <p className="mt-0.5 truncate text-[11px] text-destructive" title={store.lastSyncError}>
+                            {store.lastSyncError}
+                          </p>
                         ) : null}
                       </div>
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-1.5">
+                    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-7 text-xs"
+                        disabled={busy}
+                        onClick={() => void handleCheck(store)}
+                      >
+                        Check connection
+                      </Button>
                       <Button
                         size="sm"
                         variant="outline"
-                        className="h-7 text-xs"
-                        disabled={busy}
-                        onClick={() => void handleTest(store)}
+                        className="h-7 gap-1 text-xs"
+                        disabled={busy || store.status !== "connected"}
+                        title={store.status !== "connected" ? "Reconnect the store first" : undefined}
+                        onClick={() => setPending({ kind: "import", store })}
                       >
-                        Test
-                      </Button>
-                      <Button size="sm" className="h-7 gap-1 text-xs" disabled={busy} onClick={() => void handleSync(store)}>
-                        <RefreshCw className={cn("size-3", busy && "animate-spin")} />
-                        {busy ? "Syncing…" : "Sync now"}
+                        <ArrowDownToLine className={cn("size-3", busy && "animate-bounce")} />
+                        {busy ? "Importing…" : "Import products"}
                       </Button>
                       <Button
                         size="icon"
                         variant="ghost"
                         className="size-7 text-muted-foreground hover:text-destructive"
                         aria-label={`Disconnect ${store.name}`}
+                        title="Disconnect"
                         disabled={busy}
-                        onClick={() => void handleDisconnect(store)}
+                        onClick={() => setPending({ kind: "disconnect", store })}
                       >
                         <Trash2 className="size-3.5" />
                       </Button>
@@ -226,37 +240,103 @@ export function StoresPanel({ workspaceId, stores, onStoresChange, onConnectClic
           <CardHeader className="pb-2">
             <CardTitle className="flex items-center gap-2 text-sm">
               <History className="size-4 text-muted-foreground" />
-              Recent Sync Logs
+              Recent imports
             </CardTitle>
+            <CardDescription className="text-xs">
+              Each time products were brought in from a store. Stock sent out to stores isn&apos;t listed here.
+            </CardDescription>
           </CardHeader>
           <CardContent>
             <ul className="divide-y divide-border text-xs">
-              {logs.slice(0, 8).map((log) => (
-                <li key={log.id} className="flex flex-wrap items-center justify-between gap-2 py-2 first:pt-0 last:pb-0">
-                  <div className="flex items-center gap-2">
-                    <Badge
-                      variant="secondary"
-                      className={cn(
-                        "text-[10px]",
-                        log.status === "succeeded" && "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
-                        log.status === "partial" && "bg-amber-500/10 text-amber-700 dark:text-amber-300",
-                        log.status === "failed" && "bg-destructive/10 text-destructive",
-                      )}
-                    >
-                      {formatSyncStatusLabel(log.status)}
-                    </Badge>
-                    <span className="font-medium">{PROVIDER_LABELS[log.provider]}</span>
-                    <span className="text-muted-foreground">{formatSyncSummary(log)}</span>
-                  </div>
-                  <span className="text-muted-foreground">
-                    {formatDistanceToNow(new Date(log.startedAt), { addSuffix: true })}
-                  </span>
-                </li>
-              ))}
+              {logs.slice(0, 8).map((log) => {
+                const { label, tone } = importStatusLabel(log.status);
+                return (
+                  <li key={log.id} className="flex flex-col gap-1 py-2.5 first:pt-0 last:pb-0 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
+                    <div className="flex min-w-0 flex-col gap-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-medium">{storeName(log.storeId, log.provider)}</span>
+                        <Badge variant="secondary" className={cn("text-[10px]", TONE_CLASS[tone])}>
+                          {label}
+                        </Badge>
+                      </div>
+                      <p className="text-muted-foreground">{importResultSentence(log)}</p>
+                    </div>
+                    <span className="shrink-0 text-muted-foreground">
+                      {formatDistanceToNow(new Date(log.startedAt), { addSuffix: true })}
+                    </span>
+                  </li>
+                );
+              })}
             </ul>
           </CardContent>
         </Card>
       ) : null}
+
+      <Dialog
+        open={pending !== null}
+        onOpenChange={(open) => {
+          if (!open) setPending(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          {pending?.kind === "import" ? (
+            <>
+              <DialogHeader>
+                <DialogTitle>Import products from {pending.store.name}?</DialogTitle>
+                <DialogDescription asChild>
+                  <div className="flex items-center gap-2 pt-1 font-medium text-foreground text-xs">
+                    {pending.store.name}
+                    <ArrowRight className="size-3.5 text-muted-foreground" />
+                    PakCommerce
+                  </div>
+                </DialogDescription>
+              </DialogHeader>
+              <ul className="list-disc space-y-1 pl-4 text-muted-foreground text-xs">
+                <li>Products that aren&apos;t in PakCommerce yet are added.</li>
+                <li>
+                  Products you already have take the store&apos;s names, prices and photos. Changes you made to those
+                  in PakCommerce are replaced.
+                </li>
+                <li>
+                  If the store&apos;s stock is different and you also changed it here, nothing is overwritten. You&apos;ll
+                  be asked which number to keep.
+                </li>
+              </ul>
+              <DialogFooter>
+                <Button variant="outline" size="sm" onClick={() => setPending(null)}>
+                  Cancel
+                </Button>
+                <Button size="sm" className="gap-1" onClick={() => void confirmPending()}>
+                  <ArrowDownToLine className="size-3.5" />
+                  Import products
+                </Button>
+              </DialogFooter>
+            </>
+          ) : pending?.kind === "disconnect" ? (
+            <>
+              <DialogHeader>
+                <DialogTitle>Disconnect {pending.store.name}?</DialogTitle>
+                <DialogDescription className="text-xs">
+                  PakCommerce stops sending stock to this store. Nothing is deleted on the store itself.
+                </DialogDescription>
+              </DialogHeader>
+              <ul className="list-disc space-y-1 pl-4 text-muted-foreground text-xs">
+                <li>Your products stay in PakCommerce.</li>
+                <li>The links to this store&apos;s products, its import history and its auto-list rules are removed.</li>
+                <li>To use it again, connect it again and import its products.</li>
+              </ul>
+              <DialogFooter>
+                <Button variant="outline" size="sm" onClick={() => setPending(null)}>
+                  Keep connected
+                </Button>
+                <Button variant="destructive" size="sm" onClick={() => void confirmPending()}>
+                  Disconnect
+                </Button>
+              </DialogFooter>
+            </>
+          ) : null}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
