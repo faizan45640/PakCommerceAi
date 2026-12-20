@@ -1,4 +1,5 @@
 import { createStoreConnector } from "@pakcommerce/integrations/stores";
+import type { StockConflict } from "@pakcommerce/shared";
 
 import { ConflictError, NotFoundError } from "../lib/http-errors.js";
 import { createApiSupabaseAdminClient } from "../lib/supabase.js";
@@ -251,6 +252,112 @@ export async function publishProductToStore(
   );
 
   return { externalProductId: published.externalProductId, storeName: store.name as string };
+}
+
+export interface ConflictLinkRow {
+  id: string;
+  store_id: string;
+  product_id: string;
+  variant_id: string;
+  conflict_external_qty: number;
+  conflict_detected_at: string | null;
+}
+
+export interface ConflictVariantRow {
+  id: string;
+  title: string | null;
+  sku: string | null;
+  quantity_on_hand: number | null;
+}
+
+/**
+ * Joins open conflict links with their product, option and store. Pure, so it
+ * is tested without a database. A link whose product, option or store is gone
+ * is dropped: there is nothing left for the seller to decide. Newest first.
+ */
+export function toStockConflicts(
+  links: ConflictLinkRow[],
+  variants: ConflictVariantRow[],
+  products: Array<{ id: string; title: string }>,
+  stores: Array<{ id: string; name: string; provider: StockConflict["provider"] }>,
+): StockConflict[] {
+  const variantById = new Map(variants.map((v) => [v.id, v]));
+  const productById = new Map(products.map((p) => [p.id, p]));
+  const storeById = new Map(stores.map((s) => [s.id, s]));
+
+  const conflicts: StockConflict[] = [];
+  for (const link of links) {
+    const variant = variantById.get(link.variant_id);
+    const product = productById.get(link.product_id);
+    const store = storeById.get(link.store_id);
+    if (!variant || !product || !store) continue;
+
+    const title = variant.title?.trim();
+    conflicts.push({
+      linkId: link.id,
+      storeId: store.id,
+      storeName: store.name,
+      provider: store.provider,
+      productId: product.id,
+      productTitle: product.title,
+      variantId: variant.id,
+      variantTitle: title && title !== "Default" ? title : null,
+      sku: variant.sku,
+      pakcommerceQuantity: variant.quantity_on_hand,
+      storeQuantity: link.conflict_external_qty,
+      detectedAt: link.conflict_detected_at,
+    });
+  }
+
+  return conflicts.sort((a, b) => (b.detectedAt ?? "").localeCompare(a.detectedAt ?? ""));
+}
+
+/** Every open stock conflict in the workspace, or only one product's. Reads as the seller (RLS applies). */
+export async function listStockConflicts(
+  auth: SellerContext,
+  workspaceId: string,
+  productId?: string,
+): Promise<StockConflict[]> {
+  let query = untyped(auth.db)
+    .from("product_external_links")
+    .select("id, store_id, product_id, variant_id, conflict_external_qty, conflict_detected_at")
+    .eq("workspace_id", workspaceId)
+    .not("conflict_external_qty", "is", null);
+  if (productId) query = query.eq("product_id", productId);
+
+  const { data: links, error } = await query;
+  if (error) throw new Error(error.message, { cause: error });
+  const linkRows = (links ?? []) as ConflictLinkRow[];
+  if (linkRows.length === 0) return [];
+
+  const unique = (ids: string[]) => [...new Set(ids)];
+  const [variantResult, productResult, storeResult] = await Promise.all([
+    auth.db
+      .from("product_variants")
+      .select("id, title, sku, quantity_on_hand")
+      .eq("workspace_id", workspaceId)
+      .in("id", unique(linkRows.map((l) => l.variant_id))),
+    auth.db
+      .from("products")
+      .select("id, title")
+      .eq("workspace_id", workspaceId)
+      .in("id", unique(linkRows.map((l) => l.product_id))),
+    untyped(auth.db)
+      .from("connected_stores")
+      .select("id, name, provider")
+      .eq("workspace_id", workspaceId)
+      .in("id", unique(linkRows.map((l) => l.store_id))),
+  ]);
+  for (const result of [variantResult, productResult, storeResult]) {
+    if (result.error) throw new Error(result.error.message, { cause: result.error });
+  }
+
+  return toStockConflicts(
+    linkRows,
+    (variantResult.data ?? []) as ConflictVariantRow[],
+    (productResult.data ?? []) as Array<{ id: string; title: string }>,
+    (storeResult.data ?? []) as Array<{ id: string; name: string; provider: StockConflict["provider"] }>,
+  );
 }
 
 /** Resolves a stock conflict: keep PakCommerce value (push to store) or keep store value (update central + audit row). */
