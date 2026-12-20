@@ -35,6 +35,7 @@ import {
 } from "@/lib/api/stores";
 import { cn } from "@/lib/utils";
 
+import { PartnerAndRulesCards } from "./partner-and-rules";
 import { SyncGroupsCard } from "./sync-groups";
 
 const PROVIDER_META: Record<StoreProvider, { label: string; color: string }> = {
@@ -369,6 +370,7 @@ export function ConnectedStores() {
       </Card>
 
       {workspaceId && !loading ? <SyncGroupsCard workspaceId={workspaceId} stores={stores} /> : null}
+      {workspaceId && !loading ? <PartnerAndRulesCards workspaceId={workspaceId} stores={stores} /> : null}
 
       {logs.length > 0 ? (
         <Card>

@@ -154,29 +154,48 @@ export function createShopifyWebhookRouter(): Router {
 
               const { data: links } = await untyped(admin)
                 .from("product_external_links")
-                .select("product_id, variant_id")
+                .select("id, product_id, variant_id, sync_enabled")
                 .eq("store_id", store.id)
                 .eq("external_inventory_item_id", itemId);
 
-              for (const link of (links ?? []) as Array<{ product_id: string; variant_id: string }>) {
-                await applyVariantStockUpdate({
-                  admin: untyped(admin),
-                  workspaceId: store.workspace_id,
-                  sellerId: store.seller_id,
-                  productId: link.product_id,
-                  variantId: link.variant_id,
-                  nextQty: payload.available,
-                  note: "Live stock update from Shopify",
-                });
-                await untyped(admin)
-                  .from("product_external_links")
-                  .update({
-                    ...(locationId ? { external_location_id: locationId } : {}),
-                    last_synced_at: nowIso,
-                    updated_at: nowIso,
-                  })
-                  .eq("store_id", store.id)
-                  .eq("variant_id", link.variant_id);
+              for (const link of (links ?? []) as Array<{
+                id: string;
+                product_id: string;
+                variant_id: string;
+                sync_enabled: boolean;
+              }>) {
+                if (!link.sync_enabled) continue;
+                const { data: curVar } = await untyped(admin)
+                  .from("product_variants")
+                  .select("quantity_on_hand")
+                  .eq("id", link.variant_id)
+                  .maybeSingle();
+                const centralQty =
+                  typeof curVar?.quantity_on_hand === "number" ? curVar.quantity_on_hand : null;
+
+                // Flag stock conflict if store stock diverges from PakCommerce stock.
+                if (centralQty !== null && centralQty !== Math.max(0, Math.round(payload.available))) {
+                  await untyped(admin)
+                    .from("product_external_links")
+                    .update({
+                      conflict_external_qty: Math.max(0, Math.round(payload.available)),
+                      conflict_detected_at: nowIso,
+                      ...(locationId ? { external_location_id: locationId } : {}),
+                      updated_at: nowIso,
+                    })
+                    .eq("id", link.id);
+                } else {
+                  await untyped(admin)
+                    .from("product_external_links")
+                    .update({
+                      conflict_external_qty: null,
+                      conflict_detected_at: null,
+                      ...(locationId ? { external_location_id: locationId } : {}),
+                      last_synced_at: nowIso,
+                      updated_at: nowIso,
+                    })
+                    .eq("id", link.id);
+                }
               }
             } else if (topic === "products/update" && payload.id !== undefined) {
               const extProductId = String(payload.id);

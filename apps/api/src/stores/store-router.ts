@@ -19,6 +19,18 @@ import {
 } from "./woocommerce-oauth-service.js";
 import { enqueueStoreSync } from "../queue/store-sync-queue.js";
 import {
+  createPartnerShare,
+  deleteCategorySyncRule,
+  getProductChannelStatuses,
+  listCategorySyncRules,
+  listPartnerShares,
+  publishProductToStore,
+  resolveStockConflict,
+  revokePartnerShare,
+  setProductStoreSyncEnabled,
+  upsertCategorySyncRule,
+} from "./channel-control-service.js";
+import {
   createSyncGroup,
   deleteSyncGroup,
   listProductStoreLinks,
@@ -157,6 +169,146 @@ storeRouter.get("/sync-logs", async (request, response, next) => {
     const limit =
       request.query.limit !== undefined ? Number(request.query.limit) : 30;
     response.json({ data: await listSyncLogs(auth, workspaceId, storeId, limit) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+storeRouter.get("/products/:productId/channels", async (request, response, next) => {
+  try {
+    const auth = sellerContext(request);
+    const productId = parseOrThrow(idSchema, request.params.productId, "product id");
+    const { workspaceId } = parseOrThrow(workspaceQuerySchema, request.query, "channels query");
+    response.json({ data: await getProductChannelStatuses(auth, workspaceId, productId) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+storeRouter.patch("/products/:productId/channels/:storeId", async (request, response, next) => {
+  try {
+    const auth = sellerContext(request);
+    const productId = parseOrThrow(idSchema, request.params.productId, "product id");
+    const storeId = parseOrThrow(idSchema, request.params.storeId, "store id");
+    const { workspaceId } = parseOrThrow(workspaceQuerySchema, request.query, "channel toggle query");
+    const body = parseOrThrow(z.object({ syncEnabled: z.boolean() }), request.body, "channel toggle body");
+    await setProductStoreSyncEnabled(auth, workspaceId, productId, storeId, body.syncEnabled);
+    response.json({ data: { ok: true, syncEnabled: body.syncEnabled } });
+  } catch (error) {
+    next(error);
+  }
+});
+
+storeRouter.post("/products/:productId/publish", async (request, response, next) => {
+  try {
+    const auth = sellerContext(request);
+    const productId = parseOrThrow(idSchema, request.params.productId, "product id");
+    const { workspaceId } = parseOrThrow(workspaceQuerySchema, request.query, "publish query");
+    const body = parseOrThrow(z.object({ storeId: z.uuid() }), request.body, "publish body");
+    response.status(201).json({
+      data: await publishProductToStore(auth, workspaceId, productId, body.storeId),
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+storeRouter.post("/conflicts/:linkId/resolve", async (request, response, next) => {
+  try {
+    const auth = sellerContext(request);
+    const linkId = parseOrThrow(idSchema, request.params.linkId, "conflict link id");
+    const { workspaceId } = parseOrThrow(workspaceQuerySchema, request.query, "conflict query");
+    const body = parseOrThrow(
+      z.object({ resolution: z.enum(["keep_central", "keep_store"]) }),
+      request.body,
+      "conflict resolution",
+    );
+    response.json({
+      data: await resolveStockConflict(auth, workspaceId, linkId, body.resolution),
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+storeRouter.get("/category-rules", async (request, response, next) => {
+  try {
+    const auth = sellerContext(request);
+    const { workspaceId } = parseOrThrow(workspaceQuerySchema, request.query, "category rules query");
+    response.json({ data: await listCategorySyncRules(auth, workspaceId) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+storeRouter.post("/category-rules", async (request, response, next) => {
+  try {
+    const auth = sellerContext(request);
+    const input = parseOrThrow(
+      z.object({
+        workspaceId: z.uuid(),
+        categoryId: z.uuid(),
+        storeId: z.uuid(),
+        autoPublish: z.boolean().optional(),
+      }),
+      request.body,
+      "category rule input",
+    );
+    response.status(201).json({ data: await upsertCategorySyncRule(auth, input) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+storeRouter.delete("/category-rules/:ruleId", async (request, response, next) => {
+  try {
+    const auth = sellerContext(request);
+    const ruleId = parseOrThrow(idSchema, request.params.ruleId, "rule id");
+    const { workspaceId } = parseOrThrow(workspaceQuerySchema, request.query, "category rule query");
+    await deleteCategorySyncRule(auth, workspaceId, ruleId);
+    response.status(204).end();
+  } catch (error) {
+    next(error);
+  }
+});
+
+storeRouter.get("/partner-shares", async (request, response, next) => {
+  try {
+    const auth = sellerContext(request);
+    const { workspaceId } = parseOrThrow(workspaceQuerySchema, request.query, "partner shares query");
+    response.json({ data: await listPartnerShares(auth, workspaceId) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+storeRouter.post("/partner-shares", async (request, response, next) => {
+  try {
+    const auth = sellerContext(request);
+    const input = parseOrThrow(
+      z.object({
+        workspaceId: z.uuid(),
+        partnerEmail: z.string().email(),
+        permission: z.enum(["view_only", "auto_sync"]).default("view_only"),
+        categoryId: z.uuid().nullable().optional(),
+        productId: z.uuid().nullable().optional(),
+      }),
+      request.body,
+      "partner share input",
+    );
+    response.status(201).json({ data: await createPartnerShare(auth, input) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+storeRouter.post("/partner-shares/:shareId/revoke", async (request, response, next) => {
+  try {
+    const auth = sellerContext(request);
+    const shareId = parseOrThrow(idSchema, request.params.shareId, "share id");
+    const { workspaceId } = parseOrThrow(workspaceQuerySchema, request.query, "partner share query");
+    await revokePartnerShare(auth, workspaceId, shareId);
+    response.json({ data: { ok: true } });
   } catch (error) {
     next(error);
   }

@@ -12,8 +12,11 @@ import {
   type InventoryUpdateInput,
   type InventoryUpdateResult,
   type NormalizedExternalProduct,
+  type PublishedProductResult,
+  type PublishProductInput,
   type StoreConnectionInfo,
   type StoreConnector,
+  type UpdateExternalProductInput,
 } from "./types.js";
 
 export interface ShopifyConnectorOptions {
@@ -290,5 +293,76 @@ export class ShopifyStoreConnector implements StoreConnector {
     });
 
     return { externalLocationId: locationId };
+  }
+
+  async createProduct(input: PublishProductInput): Promise<PublishedProductResult> {
+    const body = {
+      product: {
+        title: input.title,
+        body_html: input.description ?? "",
+        status: input.status,
+        tags: input.tags.join(", "),
+        ...(input.imageUrl ? { images: [{ src: input.imageUrl }] } : {}),
+        variants: input.variants.map((v) => ({
+          option1: v.title || "Default Title",
+          sku: v.sku ?? undefined,
+          price: (v.priceAmountMinor / 100).toFixed(2),
+          ...(v.compareAtAmountMinor !== null
+            ? { compare_at_price: (v.compareAtAmountMinor / 100).toFixed(2) }
+            : {}),
+          inventory_management: v.trackInventory ? "shopify" : null,
+          ...(v.trackInventory && v.quantityOnHand !== null
+            ? { inventory_quantity: Math.max(0, Math.round(v.quantityOnHand)) }
+            : {}),
+        })),
+      },
+    };
+
+    const res = await this.requestJson(this.endpoint("/products.json"), {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+    const data = (await res.json()) as {
+      product?: {
+        id: number | string;
+        variants?: Array<{ id: number | string; inventory_item_id?: number | string | null }>;
+      };
+    };
+    if (!data.product?.id) {
+      throw new StoreConnectorError("Unexpected response from Shopify creating product.", "invalid_response");
+    }
+
+    const extVariants = data.product.variants ?? [];
+    return {
+      externalProductId: String(data.product.id),
+      variants: input.variants.map((local, idx) => ({
+        localVariantId: local.localVariantId,
+        externalVariantId: String(extVariants[idx]?.id ?? data.product!.id),
+        externalInventoryItemId:
+          extVariants[idx]?.inventory_item_id != null
+            ? String(extVariants[idx]!.inventory_item_id)
+            : null,
+      })),
+    };
+  }
+
+  async updateProduct(input: UpdateExternalProductInput): Promise<void> {
+    const patch: Record<string, unknown> = { id: Number(input.externalProductId) || input.externalProductId };
+    if (input.title !== undefined) patch.title = input.title;
+    if (input.description !== undefined) patch.body_html = input.description ?? "";
+    if (input.status !== undefined) patch.status = input.status;
+    if (input.tags !== undefined) patch.tags = input.tags.join(", ");
+    if (input.variants && input.variants.length > 0) {
+      patch.variants = input.variants.map((v) => ({
+        id: Number(v.externalVariantId) || v.externalVariantId,
+        ...(v.priceAmountMinor !== undefined ? { price: (v.priceAmountMinor / 100).toFixed(2) } : {}),
+        ...(v.sku !== undefined ? { sku: v.sku ?? "" } : {}),
+      }));
+    }
+
+    await this.requestJson(
+      this.endpoint(`/products/${encodeURIComponent(input.externalProductId)}.json`),
+      { method: "PUT", body: JSON.stringify({ product: patch }) },
+    );
   }
 }

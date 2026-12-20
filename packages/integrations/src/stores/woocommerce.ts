@@ -7,8 +7,11 @@ import {
   type InventoryUpdateInput,
   type InventoryUpdateResult,
   type NormalizedExternalProduct,
+  type PublishedProductResult,
+  type PublishProductInput,
   type StoreConnectionInfo,
   type StoreConnector,
+  type UpdateExternalProductInput,
 } from "./types.js";
 
 interface WooProduct {
@@ -235,5 +238,99 @@ export class WooCommerceStoreConnector implements StoreConnector {
       );
     }
     return {};
+  }
+
+  async createProduct(input: PublishProductInput): Promise<PublishedProductResult> {
+    const first = input.variants[0];
+    const wcStatus =
+      input.status === "active" ? "publish" : input.status === "archived" ? "trash" : "draft";
+    const body: Record<string, unknown> = {
+      name: input.title,
+      type: input.variants.length > 1 ? "variable" : "simple",
+      status: wcStatus,
+      description: input.description ?? "",
+      ...(input.imageUrl ? { images: [{ src: input.imageUrl }] } : {}),
+      ...(input.tags.length > 0 ? { tags: input.tags.map((name) => ({ name })) } : {}),
+      ...(first
+        ? {
+            regular_price: (first.priceAmountMinor / 100).toFixed(2),
+            sku: first.sku ?? undefined,
+            manage_stock: first.trackInventory,
+            ...(first.trackInventory && first.quantityOnHand !== null
+              ? { stock_quantity: Math.max(0, Math.round(first.quantityOnHand)) }
+              : {}),
+          }
+        : {}),
+    };
+
+    const res = await this.fetchImpl(this.endpoint("/products"), {
+      method: "POST",
+      headers: {
+        Authorization: this.authHeader,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(15_000),
+    });
+
+    if (!res.ok) {
+      throw new StoreConnectorError(
+        `WooCommerce product publish failed (${res.status}).`,
+        res.status === 401 || res.status === 403 ? "auth_failed" : "invalid_response",
+        res.status,
+      );
+    }
+
+    const data = (await res.json()) as { id?: number };
+    if (!data.id) {
+      throw new StoreConnectorError("Unexpected WooCommerce publish response.", "invalid_response");
+    }
+
+    return {
+      externalProductId: String(data.id),
+      variants: input.variants.map((v) => ({
+        localVariantId: v.localVariantId,
+        externalVariantId: String(data.id),
+      })),
+    };
+  }
+
+  async updateProduct(input: UpdateExternalProductInput): Promise<void> {
+    const patch: Record<string, unknown> = {};
+    if (input.title !== undefined) patch.name = input.title;
+    if (input.description !== undefined) patch.description = input.description ?? "";
+    if (input.status !== undefined) {
+      patch.status =
+        input.status === "active" ? "publish" : input.status === "archived" ? "trash" : "draft";
+    }
+    const firstVar = input.variants?.[0];
+    if (firstVar?.priceAmountMinor !== undefined) {
+      patch.regular_price = (firstVar.priceAmountMinor / 100).toFixed(2);
+    }
+    if (firstVar?.sku !== undefined) {
+      patch.sku = firstVar.sku ?? "";
+    }
+
+    const res = await this.fetchImpl(
+      this.endpoint(`/products/${encodeURIComponent(input.externalProductId)}`),
+      {
+        method: "PUT",
+        headers: {
+          Authorization: this.authHeader,
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify(patch),
+        signal: AbortSignal.timeout(15_000),
+      },
+    );
+    if (!res.ok) {
+      throw new StoreConnectorError(
+        `WooCommerce product update failed (${res.status}).`,
+        res.status === 401 || res.status === 403 ? "auth_failed" : "invalid_response",
+        res.status,
+      );
+    }
   }
 }
