@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 
 import type { WooCommerceInstallResponse } from "@pakcommerce/shared";
 import {
@@ -163,8 +163,8 @@ export async function completeWooCommerceOAuthCallback(
   const credentialHint = buildCredentialHint(payload);
   const storeName = info.storeName || new URL(verified.store_url).hostname;
   const webhookSecret = randomBytes(24).toString("hex");
-  const credentialsSecretName = `store:${verified.workspace_id}:woocommerce:${verified.store_url}:credentials`;
-  const webhookSecretName = `store:${verified.workspace_id}:woocommerce:${verified.store_url}:webhook`;
+  const credentialsSecretName = `store:${verified.workspace_id}:woocommerce:${randomUUID()}:credentials`;
+  const webhookSecretName = `store:${verified.workspace_id}:woocommerce:${randomUUID()}:webhook`;
 
   const { data: existingStore, error: existingErr } = await untyped(admin)
     .from("connected_stores")

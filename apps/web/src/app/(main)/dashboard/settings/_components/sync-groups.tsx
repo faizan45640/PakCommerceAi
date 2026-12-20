@@ -6,7 +6,6 @@ import { ArrowUpDown, Layers, Plus, RefreshCw, Trash2 } from "lucide-react";
 import type { StoreSummary, SyncGroup } from "@pakcommerce/shared";
 import { toast } from "sonner";
 
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import {
@@ -19,7 +18,6 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
 import { ApiRequestError } from "@/lib/api/api-client";
 import { fetchProductById, fetchProducts } from "@/lib/api/products";
 import { createSyncGroup, deleteSyncGroup, fetchSyncGroups, pushSyncGroup } from "@/lib/api/stores";
@@ -44,7 +42,6 @@ export function SyncGroupsCard({ workspaceId, stores }: SyncGroupsCardProps) {
   const [name, setName] = React.useState("");
   const [selectedStores, setSelectedStores] = React.useState<string[]>([]);
   const [selectedVariants, setSelectedVariants] = React.useState<string[]>([]);
-  const [pushOnConfirm, setPushOnConfirm] = React.useState(true);
   const [variantOptions, setVariantOptions] = React.useState<VariantOption[]>([]);
   const [loadingVariants, setLoadingVariants] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
@@ -107,7 +104,7 @@ export function SyncGroupsCard({ workspaceId, stores }: SyncGroupsCardProps) {
         name: name.trim(),
         storeIds: selectedStores,
         variantIds: selectedVariants,
-        pushOnOrderConfirm: pushOnConfirm,
+        pushOnOrderConfirm: true,
       });
       setGroups((prev) => [created, ...prev]);
       setOpen(false);
@@ -167,7 +164,8 @@ export function SyncGroupsCard({ workspaceId, stores }: SyncGroupsCardProps) {
           Stock Sync Groups
         </CardTitle>
         <CardDescription className="text-xs">
-          Choose which products keep stock in sync across your connected stores whenever an order is confirmed.
+          Stock automatically syncs to all enabled linked stores when orders are confirmed or stock is
+          edited. Use groups for manual batch stock pushes.
         </CardDescription>
         <CardAction>
           <Button
@@ -191,7 +189,7 @@ export function SyncGroupsCard({ workspaceId, stores }: SyncGroupsCardProps) {
             <Layers className="size-5 text-muted-foreground/60" />
             <p className="font-medium text-xs">No stock sync groups yet</p>
             <p className="max-w-sm text-muted-foreground text-[11px]">
-              Create a group to automatically update Shopify &amp; WooCommerce stock when you confirm orders here.
+              Create a group to batch-push Shopify &amp; WooCommerce stock in one click.
             </p>
           </div>
         ) : (
@@ -206,14 +204,6 @@ export function SyncGroupsCard({ workspaceId, stores }: SyncGroupsCardProps) {
                   <div className="min-w-0 space-y-0.5">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-medium text-sm">{group.name}</span>
-                      {group.pushOnOrderConfirm ? (
-                        <Badge
-                          variant="secondary"
-                          className="bg-emerald-500/10 text-[10px] text-emerald-700 dark:text-emerald-300"
-                        >
-                          Auto on order confirm
-                        </Badge>
-                      ) : null}
                     </div>
                     <p className="text-muted-foreground text-xs">
                       {group.variantIds.length} option{group.variantIds.length === 1 ? "" : "s"} ·{" "}
@@ -347,20 +337,6 @@ export function SyncGroupsCard({ workspaceId, stores }: SyncGroupsCardProps) {
                   )}
                 </div>
               )}
-            </div>
-
-            <div className="flex items-center justify-between rounded-lg border p-3">
-              <div>
-                <Label htmlFor="push-on-confirm" className="text-xs">Auto-update on order confirm</Label>
-                <p className="text-muted-foreground text-[11px]">
-                  Automatically push new stock counts after you approve an order.
-                </p>
-              </div>
-              <Switch
-                id="push-on-confirm"
-                checked={pushOnConfirm}
-                onCheckedChange={setPushOnConfirm}
-              />
             </div>
 
             <DialogFooter>

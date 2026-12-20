@@ -129,6 +129,19 @@ async function recordPartnerAccess(params: {
 }): Promise<void> {
   const admin = createApiSupabaseAdminClient();
   try {
+    if (params.action === "view_catalog") {
+      const since = new Date(Date.now() - 15 * 60 * 1000).toISOString();
+      const { data: recent } = await untyped(admin)
+        .from("partner_access_log")
+        .select("id")
+        .eq("share_id", params.share.id)
+        .eq("partner_workspace_id", params.partnerWorkspaceId)
+        .eq("action", "view_catalog")
+        .gte("created_at", since)
+        .limit(1);
+      if (recent && recent.length > 0) return;
+    }
+
     await untyped(admin).from("partner_access_log").insert({
       share_id: params.share.id,
       owner_workspace_id: params.share.owner_workspace_id,
@@ -277,6 +290,12 @@ export async function importPartnerProduct(
   const email = await currentPartnerEmail(auth);
   const share = await loadShareForPartner(auth, input.shareId, email);
 
+  if (share.permission !== "auto_sync") {
+    throw new ValidationError(
+      "This share is view-only. Ask the owner for auto-sync permission to import or publish.",
+    );
+  }
+
   const { data: workspace, error: wsErr } = await auth.db
     .from("workspaces")
     .select("id")
@@ -304,6 +323,7 @@ export async function importPartnerProduct(
     .select("partner_product_id")
     .eq("share_id", share.id)
     .eq("partner_workspace_id", input.workspaceId)
+    .eq("owner_product_id", sourceProduct.id)
     .limit(1);
 
   const existingLink = ((existingLinks ?? []) as Array<{ partner_product_id: string }>)[0];

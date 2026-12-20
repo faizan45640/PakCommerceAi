@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import type {
   ConnectStoreInput,
   StoreImportSummary,
@@ -23,7 +25,7 @@ import {
   deleteVaultSecret,
   readStoreCredentialsSecret,
 } from "./credential-vault.js";
-import { setStoreStock } from "./store-stock.js";
+import { applyInboundStoreStock } from "./store-inbound.js";
 
 const STORE_PUBLIC_COLUMNS =
   "id, workspace_id, provider, name, store_url, status, credential_hint, product_count, variant_count, order_count, last_synced_at, last_sync_error, created_at, updated_at";
@@ -211,9 +213,21 @@ export async function connectStore(auth: SellerContext, input: ConnectStoreInput
 
   const credentialHint = buildCredentialHint(payload);
   const name = input.name?.trim() || info.storeName || input.provider;
+
+  const { data: existing } = await untyped(auth.db)
+    .from("connected_stores")
+    .select("id")
+    .eq("workspace_id", input.workspaceId)
+    .eq("provider", input.provider)
+    .eq("store_url", input.storeUrl)
+    .maybeSingle();
+  if (existing) {
+    throw new ConflictError("This store URL is already connected for this provider.");
+  }
+
   const credentialsSecretId = await createStoreCredentialsSecret(
     payload,
-    `store:${input.workspaceId}:${input.provider}:${input.storeUrl}:credentials`,
+    `store:${input.workspaceId}:${input.provider}:${randomUUID()}:credentials`,
   );
 
   const { data, error } = await untyped(auth.db)
@@ -344,14 +358,16 @@ async function upsertExternalProduct(
 
   const { data: existingLinks } = await untyped(auth.db)
     .from("product_external_links")
-    .select("product_id, variant_id, external_variant_id")
+    .select("id, product_id, variant_id, external_variant_id, sync_enabled")
     .eq("store_id", store.id)
     .eq("external_product_id", product.externalId);
 
   const linkList = (existingLinks ?? []) as Array<{
+    id: string;
     product_id: string;
     variant_id: string;
     external_variant_id: string;
+    sync_enabled: boolean;
   }>;
 
   if (linkList.length > 0) {
@@ -367,26 +383,14 @@ async function upsertExternalProduct(
       .eq("id", productId)
       .eq("workspace_id", store.workspace_id);
 
-    const linkByExtVariant = new Map(linkList.map((l) => [l.external_variant_id, l.variant_id]));
-    const linkedVariantIds = linkList.map((l) => l.variant_id);
-
-    const { data: currentVariants } = await untyped(auth.db)
-      .from("product_variants")
-      .select("id, quantity_on_hand")
-      .in("id", linkedVariantIds);
-    const qtyById = new Map<string, number | null>(
-      ((currentVariants ?? []) as Array<{ id: string; quantity_on_hand: number | null }>).map((v) => [
-        v.id,
-        v.quantity_on_hand,
-      ]),
-    );
+    const linkByExtVariant = new Map(linkList.map((l) => [l.external_variant_id, l]));
 
     for (const ext of product.variants) {
-      const variantId = linkByExtVariant.get(ext.externalId);
-      if (!variantId) continue;
+      const link = linkByExtVariant.get(ext.externalId);
+      if (!link) continue;
+      const variantId = link.variant_id;
 
       const nextQty = ext.trackInventory ? Math.max(0, ext.quantityOnHand ?? 0) : null;
-      const beforeQty = qtyById.get(variantId) ?? null;
       const providerLabel =
         store.provider === "shopify"
           ? "Shopify"
@@ -406,28 +410,26 @@ async function upsertExternalProduct(
         .eq("id", variantId)
         .eq("workspace_id", store.workspace_id);
 
-      if (ext.trackInventory && nextQty !== null && beforeQty !== nextQty) {
-        await setStoreStock({
-          workspaceId: store.workspace_id,
-          variantId,
-          targetQuantity: nextQty,
-          performedBy: auth.sellerId,
-          note: `Stock synced from ${providerLabel}`,
-          ensureTracked: true,
-        });
-      }
-
       await untyped(auth.db)
         .from("product_external_links")
         .update({
           external_inventory_item_id: ext.inventoryItemId ?? null,
-          last_synced_qty: ext.trackInventory ? nextQty : null,
-          last_synced_at: nowIso,
           updated_at: nowIso,
         })
-        .eq("store_id", store.id)
-        .eq("external_product_id", product.externalId)
-        .eq("external_variant_id", ext.externalId);
+        .eq("id", link.id);
+
+      if (link.sync_enabled && ext.trackInventory && nextQty !== null) {
+        await applyInboundStoreStock({
+          linkId: link.id,
+          storeId: store.id,
+          workspaceId: store.workspace_id,
+          sellerId: auth.sellerId,
+          productId,
+          variantId,
+          storeQty: nextQty,
+          note: `Stock synced from ${providerLabel}`,
+        });
+      }
     }
 
     await upsertPrimaryProductImage(untyped(auth.db), store, auth.sellerId, productId, product);
