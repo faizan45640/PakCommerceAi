@@ -2,8 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { Plus, RefreshCw, Settings2 } from "lucide-react";
-import { toast } from "sonner";
+import { ArrowLeftRight, Plus } from "lucide-react";
 import type { ProductListItem, StoreSummary } from "@pakcommerce/shared";
 
 import { Button } from "@/components/ui/button";
@@ -13,7 +12,7 @@ import { PageHeader } from "@/components/dashboard/page-header";
 import { StockConflictsCard } from "@/components/store-sync/stock-conflicts-card";
 import { fetchStockMovements, type StockMovementListResult } from "@/lib/api/inventory";
 import { fetchProducts, fetchCurrentWorkspace } from "@/lib/api/products";
-import { fetchStores, syncStoreProducts } from "@/lib/api/stores";
+import { fetchStores } from "@/lib/api/stores";
 
 import { InventoryKpiCards } from "./inventory-kpi-cards";
 import { InventoryStockLevels } from "./inventory-stock-levels";
@@ -38,7 +37,6 @@ export function InventoryDashboard() {
   const [isLoading, setIsLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
   const [tick, setTick] = React.useState(0);
-  const [syncBusy, setSyncBusy] = React.useState(false);
 
   const refresh = React.useCallback(() => setTick((value) => value + 1), []);
 
@@ -91,56 +89,18 @@ export function InventoryDashboard() {
     };
   }, [tick]);
 
-  async function handleSyncAll() {
-    if (!data || syncBusy) return;
-    const connected = data.stores.filter((store) => store.status === "connected");
-    if (connected.length === 0) {
-      toast.info("No connected stores to sync.");
-      return;
-    }
-    setSyncBusy(true);
-    try {
-      const results = await Promise.allSettled(
-        connected.map((store) => syncStoreProducts(data.workspaceId, store.id)),
-      );
-      const succeeded = results.filter((result) => result.status === "fulfilled").length;
-      const failed = results.length - succeeded;
-      if (failed === 0) {
-        toast.success(`Synced ${succeeded} store${succeeded === 1 ? "" : "s"}.`);
-      } else if (succeeded > 0) {
-        toast.warning(`Synced ${succeeded} store${succeeded === 1 ? "" : "s"}, ${failed} failed.`);
-      } else {
-        toast.error(`Sync failed for ${failed} store${failed === 1 ? "" : "s"}.`);
-      }
-      refresh();
-    } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Could not sync stores.");
-    } finally {
-      setSyncBusy(false);
-    }
-  }
-
   const connectedStores = data?.stores.filter((store) => store.status === "connected").length ?? 0;
 
   return (
     <div className="flex flex-col gap-4">
       <PageHeader
         title="Inventory"
-        description="Monitor stock levels, sync status, and inventory history across your connected stores."
+        description="Stock levels, stock problems that need you, and the history of every stock change."
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={!data || syncBusy || connectedStores === 0}
-              onClick={() => void handleSyncAll()}
-            >
-              <RefreshCw className={syncBusy ? "size-4 animate-spin" : "size-4"} />
-              {syncBusy ? "Syncingâ€¦" : "Sync All Stores"}
-            </Button>
             <Button asChild size="sm" variant="outline">
               <Link href="/dashboard/store-sync">
-                <Settings2 className="size-4" />
+                <ArrowLeftRight className="size-4" />
                 Store Sync
               </Link>
             </Button>

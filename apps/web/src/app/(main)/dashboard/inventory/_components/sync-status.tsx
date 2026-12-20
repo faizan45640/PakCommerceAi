@@ -17,18 +17,18 @@ const PROVIDER_LABELS: Record<StoreProvider, string> = {
 
 const STATUS_META: Record<StoreSummary["status"], { label: string; tone: StatusTone }> = {
   connected: { label: "Connected", tone: "success" },
-  error: { label: "Error", tone: "danger" },
-  disconnected: { label: "Disconnected", tone: "neutral" },
+  error: { label: "Can't reach store", tone: "danger" },
+  disconnected: { label: "Not connected", tone: "neutral" },
 };
 
 export function SyncStatus({ stores }: { stores: StoreSummary[] }) {
   return (
     <Card className="h-full">
       <CardHeader>
-        <CardTitle className="text-sm">Sync Status</CardTitle>
+        <CardTitle className="text-sm">Your stores</CardTitle>
         <CardAction>
           <Link href="/dashboard/store-sync" className="flex items-center gap-1 text-muted-foreground text-xs">
-            Manage Sync <ArrowRight className="size-4" />
+            Open Store Sync <ArrowRight className="size-4" />
           </Link>
         </CardAction>
       </CardHeader>
@@ -54,10 +54,11 @@ export function SyncStatus({ stores }: { stores: StoreSummary[] }) {
                   <div className="flex min-w-0 flex-col gap-0.5">
                     <span className="truncate font-medium text-sm leading-none">{store.name}</span>
                     <span className="text-muted-foreground text-xs leading-snug">
-                      {PROVIDER_LABELS[store.provider]} · {store.productCount.toLocaleString()} products ·{" "}
+                      {PROVIDER_LABELS[store.provider]} · {store.productCount.toLocaleString()} products linked ·{" "}
+                      {store.status === "connected" ? "gets stock automatically" : "not getting stock"}
                       {store.lastSyncedAt
-                        ? `synced ${formatDistanceToNow(new Date(store.lastSyncedAt), { addSuffix: true })}`
-                        : "never synced"}
+                        ? ` · last import ${formatDistanceToNow(new Date(store.lastSyncedAt), { addSuffix: true })}`
+                        : ""}
                     </span>
                     {store.status === "error" && store.lastSyncError ? (
                       <span className="truncate text-destructive text-xs">{store.lastSyncError}</span>

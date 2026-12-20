@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, History, Package, PackageX, RefreshCw } from "lucide-react";
+import { AlertTriangle, ArrowLeftRight, History, Package, PackageX } from "lucide-react";
 
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
@@ -26,8 +26,8 @@ export function InventoryKpiCards({
     totalStores === 0
       ? "no stores connected"
       : connectedStores === totalStores
-        ? "all stores connected"
-        : `${totalStores - connectedStores} not connected`;
+        ? "all getting stock automatically"
+        : `${totalStores - connectedStores} not getting stock`;
 
   const cards = [
     {
@@ -55,8 +55,8 @@ export function InventoryKpiCards({
       hint: "recorded adjustments & sales",
     },
     {
-      title: "Sync Status",
-      icon: RefreshCw,
+      title: "Stores getting stock",
+      icon: ArrowLeftRight,
       value: syncValue,
       hint: syncHint,
     },
