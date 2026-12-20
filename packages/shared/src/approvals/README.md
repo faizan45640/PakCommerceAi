@@ -88,16 +88,16 @@ not just the API:
 
 | Rule | Where |
 |---|---|
-| Value lists (`approval_action_kind`, `approval_reason`, `approval_status`, `approval_actor`, `approval_entity_type`) | enums in `20261220140000_approval_enums.sql` |
+| Value lists (`approval_action_kind`, `approval_reason`, `approval_status`, `approval_actor`, `approval_entity_type`) | enums in `20261220150000_approval_enums.sql` |
 | `approval_requester` has no `seller`: a seller's own action never creates a request | same enum file |
 | Transition map, actors included | `is_allowed_approval_status_transition(from, to, actor)` |
-| Created `pending`, for an entity in the same workspace; `action.kind` and the entity match `approvalEntityOf` | insert trigger and checks in `20261220140100_approval_requests_table.sql` |
+| Created `pending`, for an entity in the same workspace; `action.kind` and the entity match `approvalEntityOf` | insert trigger and checks in `20261220150100_approval_requests_table.sql` |
 | Action, entity, reasons, requester and times never change after creation | update trigger |
 | Who is acting: the `authenticated` role is the seller; `service_role` (the API server) is the system | update trigger |
 | `reviewer_id` and `decided_at` come from `auth.uid()` and `now()`, never from the client | update trigger |
 | No approving after `expires_at`; no expiring before it; 24 h deadline for seller-session inserts | update and insert triggers |
-| Sellers read, create and decide only their own shop's requests; nobody deletes one | `20261220140200_approval_requests_rls.sql` |
-| Rafiq's `mutateDatabase` cannot write here, so the AI cannot approve its own request | `20261220140300_copilot_cannot_touch_approvals.sql` |
+| Sellers read, create and decide only their own shop's requests; nobody deletes one | `20261220150200_approval_requests_rls.sql` |
+| Rafiq's `mutateDatabase` cannot write here, so the AI cannot approve its own request | `20261220150300_copilot_cannot_touch_approvals.sql` |
 
 Storage checks the parts of `action` it can (an object whose `kind` matches
 and names the entity); the API validates the rest with
