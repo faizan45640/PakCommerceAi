@@ -82,27 +82,44 @@ export async function applyInboundStoreStock(
       ensureTracked: true,
     });
 
-    await untyped(admin)
-      .from("product_external_links")
-      .update({
-        conflict_external_qty: null,
-        conflict_detected_at: null,
-        last_synced_qty: storeQty,
-        last_synced_at: nowIso,
-        ...locationPatch,
-        updated_at: nowIso,
-      })
-      .eq("id", input.linkId);
-
-    if (result.applied) {
-      void notifyStockChanged({
-        workspaceId: input.workspaceId,
-        variantIds: [input.variantId],
-        excludeStoreIds: [input.storeId],
-        triggeredBy: "webhook",
-      });
+    if (!result.applied && result.reason === "stock_below_reserved") {
+      await untyped(admin)
+        .from("product_external_links")
+        .update({
+          conflict_external_qty: storeQty,
+          conflict_detected_at: nowIso,
+          ...locationPatch,
+          updated_at: nowIso,
+        })
+        .eq("id", input.linkId);
+      return "conflict";
     }
-    return "applied";
+
+    if (result.applied || result.reason === "stock_unchanged") {
+      await untyped(admin)
+        .from("product_external_links")
+        .update({
+          conflict_external_qty: null,
+          conflict_detected_at: null,
+          last_synced_qty: storeQty,
+          last_synced_at: nowIso,
+          ...locationPatch,
+          updated_at: nowIso,
+        })
+        .eq("id", input.linkId);
+
+      if (result.applied) {
+        void notifyStockChanged({
+          workspaceId: input.workspaceId,
+          variantIds: [input.variantId],
+          excludeStoreIds: [input.storeId],
+          triggeredBy: "webhook",
+        });
+      }
+      return "applied";
+    }
+
+    return "noop";
   }
 
   // noop: either both sides agree or the store is echoing a stale baseline.

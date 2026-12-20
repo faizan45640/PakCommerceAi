@@ -34,11 +34,10 @@ export function PartnerAccessLog({ workspaceId, stores }: PartnerAccessLogProps)
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
   const [busyKey, setBusyKey] = React.useState<string | null>(null);
-  const [targetStoreId, setTargetStoreId] = React.useState<string | null>(null);
+  const [targetStoreId, setTargetStoreId] = React.useState<string>("");
   const [tick, setTick] = React.useState(0);
 
-  const effectiveStoreId =
-    targetStoreId ?? stores.find((store) => store.status === "connected")?.id ?? "";
+  const effectiveStoreId = targetStoreId;
 
   React.useEffect(() => {
     let ignore = false;
@@ -166,21 +165,23 @@ export function PartnerAccessLog({ workspaceId, stores }: PartnerAccessLogProps)
                             ) : null}
                           </div>
                         </div>
-                        <Button
-                          size="sm"
-                          variant={product.linkedPartnerProductId ? "outline" : "default"}
-                          disabled={busyKey === key}
-                          onClick={() => void handleImport(share.shareId, product.id)}
-                        >
-                          <Download className="size-4" />
-                          {busyKey === key
-                            ? "Working…"
-                            : product.linkedPartnerProductId && effectiveStoreId
-                              ? "Publish"
-                              : product.linkedPartnerProductId
-                                ? "Linked"
-                                : "Import"}
-                        </Button>
+                        {share.permission === "auto_sync" ? (
+                          <Button
+                            size="sm"
+                            variant={product.linkedPartnerProductId ? "outline" : "default"}
+                            disabled={busyKey === key}
+                            onClick={() => void handleImport(share.shareId, product.id)}
+                          >
+                            <Download className="size-4" />
+                            {busyKey === key
+                              ? "Working…"
+                              : product.linkedPartnerProductId && effectiveStoreId
+                                ? "Publish"
+                                : product.linkedPartnerProductId
+                                  ? "Linked"
+                                  : "Import"}
+                          </Button>
+                        ) : null}
                       </li>
                     );
                   })}
