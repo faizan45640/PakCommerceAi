@@ -405,8 +405,8 @@ export async function resolveStockConflict(
       if (!stockResult.applied && stockResult.reason !== "stock_unchanged") {
         throw new ConflictError(
           stockResult.reason === "stock_below_reserved"
-            ? "Cannot set stock below the reserved quantity for open orders. Fulfill or cancel reserved orders first, or choose Keep PakCommerce Stock."
-            : `Could not update central stock (${stockResult.reason ?? "unknown"}).`,
+            ? `Can't set PakCommerce to ${externalQty}: more pieces than that are held for open orders. Fulfil or cancel those orders first, or use PakCommerce's number instead. Nothing was changed.`
+            : "Couldn't update PakCommerce stock. Nothing was changed, so please try again.",
         );
       }
     }
