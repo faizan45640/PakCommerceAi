@@ -43,21 +43,6 @@ export async function setStoreStock(input: SetStoreStockInput): Promise<SetStore
     throw new Error("A seller id is required to record a store stock movement.");
   }
 
-  if (input.ensureTracked) {
-    await untyped(admin)
-      .from("product_variants")
-      .update({ track_inventory: true })
-      .eq("id", input.variantId)
-      .eq("workspace_id", input.workspaceId)
-      .eq("track_inventory", false);
-    await untyped(admin)
-      .from("product_variants")
-      .update({ quantity_on_hand: 0 })
-      .eq("id", input.variantId)
-      .eq("workspace_id", input.workspaceId)
-      .is("quantity_on_hand", null);
-  }
-
   const { error } = await untyped(admin).rpc("apply_store_stock", {
     p_workspace_id: input.workspaceId,
     p_variant_id: input.variantId,
@@ -65,6 +50,7 @@ export async function setStoreStock(input: SetStoreStockInput): Promise<SetStore
     p_reason: input.reason ?? "correction",
     p_note: input.note,
     p_performed_by: input.performedBy,
+    p_ensure_tracked: Boolean(input.ensureTracked),
   });
 
   if (!error) return { applied: true, reason: null };

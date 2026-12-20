@@ -129,6 +129,12 @@ export function startStoreSyncWorker(): void {
           ...(data.excludeStoreIds ? { excludeStoreIds: data.excludeStoreIds } : {}),
         });
         if (result.failed > 0) {
+          if (result.failedStoreIds.length > 0) {
+            await job.updateData({
+              ...data,
+              storeIds: result.failedStoreIds,
+            });
+          }
           throw new Error(`Outbound stock push failed for ${result.failed} link(s).`);
         }
         return result;
@@ -148,7 +154,7 @@ export function startStoreSyncWorker(): void {
     {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       connection: workerConnection as any,
-      concurrency: 2,
+      concurrency: 1,
     },
   );
 
@@ -193,7 +199,23 @@ export async function enqueueStoreSync(input: StoreSyncJobInput): Promise<Enqueu
 export async function enqueuePushStockJob(input: PushStockJobInput): Promise<EnqueueStoreSyncResult> {
   const queue = getOrCreateQueue();
   if (!queue) return { queued: false, jobId: null };
-  const jobId = `push-stock-${randomUUID()}`;
+  const deterministic = input.variantIds.length === 1;
+  const jobId = deterministic
+    ? `push-stock-${input.workspaceId}-${input.variantIds[0]}`
+    : `push-stock-${randomUUID()}`;
+
+  if (deterministic) {
+    const existing = await queue.getJob(jobId);
+    if (existing) {
+      const state = await existing.getState();
+      if (state === "completed" || state === "failed") {
+        await existing.remove().catch(() => undefined);
+      } else {
+        return { queued: true, jobId };
+      }
+    }
+  }
+
   const job = await queue.add("push-stock", { kind: "push-stock", ...input }, { jobId });
   return { queued: true, jobId: job.id ?? jobId };
 }

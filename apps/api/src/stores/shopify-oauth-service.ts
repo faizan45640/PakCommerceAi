@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 
 import type { ShopifyInstallResponse } from "@pakcommerce/shared";
 import {
@@ -249,7 +249,7 @@ export async function completeShopifyOAuthCallback(
 
   const credentialHint = buildCredentialHint(payload);
   const storeName = info.storeName || shop;
-  const secretName = `store:${verified.workspace_id}:shopify:${storeUrl}:credentials`;
+  const secretName = `store:${verified.workspace_id}:shopify:${randomUUID()}:credentials`;
 
   const { data: existingStore, error: existingErr } = await untyped(admin)
     .from("connected_stores")
