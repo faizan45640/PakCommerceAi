@@ -449,6 +449,61 @@ export const approvalDecisionInputSchema = z.object({
 });
 
 export type ApprovalDecisionInput = z.input<typeof approvalDecisionInputSchema>;
+export type ParsedApprovalDecisionInput = z.output<typeof approvalDecisionInputSchema>;
+export type ParsedCreateApprovalRequestInput = z.output<typeof createApprovalRequestInputSchema>;
+
+// ---------------------------------------------------------------------------
+// API shapes (T-093)
+// ---------------------------------------------------------------------------
+
+/** `GET /approvals`: a workspace's requests, newest first. */
+export const approvalSearchQuerySchema = z.object({
+  workspaceId: idSchema,
+  /** Only these statuses, e.g. `["pending"]` for the queue. All when absent. */
+  statuses: z.array(approvalStatusSchema).min(1).max(approvalStatusValues.length).optional(),
+  limit: z.int().min(1).max(100).default(25),
+  cursor: z.string().trim().min(1).max(500).optional(),
+});
+
+export type ApprovalSearchQuery = z.input<typeof approvalSearchQuerySchema>;
+export type ParsedApprovalSearchQuery = z.output<typeof approvalSearchQuerySchema>;
+
+/** Body of the workspace-scoped system calls (`expire`, `execute`). */
+export const approvalWorkspaceInputSchema = z.object({
+  workspaceId: idSchema,
+});
+
+/**
+ * What happened when the system tried to run an approved action.
+ *
+ * - `executed`: it ran. The request is now `executed`.
+ * - `failed`: it was tried and could not run. The request is now `failed`
+ *   and `message` says why (for example, the stock is already gone).
+ * - `not_run`: running this kind of action automatically isn't connected
+ *   yet. The request stays `approved` and `message` tells the seller to do
+ *   it by hand. Nothing was changed.
+ */
+export const approvalExecutionOutcomeValues = ["executed", "failed", "not_run"] as const;
+export const approvalExecutionOutcomeSchema = z.enum(approvalExecutionOutcomeValues);
+export type ApprovalExecutionOutcome = z.infer<typeof approvalExecutionOutcomeSchema>;
+
+export const approvalExecutionSchema = z.object({
+  outcome: approvalExecutionOutcomeSchema,
+  message: z.string().trim().min(1).max(APPROVAL_NOTE_MAX_LENGTH).nullable(),
+});
+
+export type ApprovalExecution = z.infer<typeof approvalExecutionSchema>;
+
+/**
+ * Response of a decision or an execute call: the request as it is now, and
+ * what running it did. `execution` is null when nothing was run (a rejection).
+ */
+export const approvalDecisionResultSchema = z.object({
+  request: approvalRequestSchema,
+  execution: approvalExecutionSchema.nullable(),
+});
+
+export type ApprovalDecisionResult = z.infer<typeof approvalDecisionResultSchema>;
 
 // ---------------------------------------------------------------------------
 // Diff preview (T-094)
