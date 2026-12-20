@@ -92,6 +92,74 @@ export type Database = {
           },
         ]
       }
+      approval_requests: {
+        Row: {
+          action: Json
+          action_kind: Database["public"]["Enums"]["approval_action_kind"]
+          created_at: string
+          decided_at: string | null
+          entity_id: string
+          entity_type: Database["public"]["Enums"]["approval_entity_type"]
+          executed_at: string | null
+          expires_at: string
+          failure_reason: string | null
+          id: string
+          reasons: Database["public"]["Enums"]["approval_reason"][]
+          requested_by: Database["public"]["Enums"]["approval_requester"]
+          reviewer_id: string | null
+          reviewer_note: string | null
+          seller_id: string
+          status: Database["public"]["Enums"]["approval_status"]
+          workspace_id: string
+        }
+        Insert: {
+          action: Json
+          action_kind: Database["public"]["Enums"]["approval_action_kind"]
+          created_at?: string
+          decided_at?: string | null
+          entity_id: string
+          entity_type: Database["public"]["Enums"]["approval_entity_type"]
+          executed_at?: string | null
+          expires_at?: string
+          failure_reason?: string | null
+          id?: string
+          reasons: Database["public"]["Enums"]["approval_reason"][]
+          requested_by: Database["public"]["Enums"]["approval_requester"]
+          reviewer_id?: string | null
+          reviewer_note?: string | null
+          seller_id: string
+          status?: Database["public"]["Enums"]["approval_status"]
+          workspace_id: string
+        }
+        Update: {
+          action?: Json
+          action_kind?: Database["public"]["Enums"]["approval_action_kind"]
+          created_at?: string
+          decided_at?: string | null
+          entity_id?: string
+          entity_type?: Database["public"]["Enums"]["approval_entity_type"]
+          executed_at?: string | null
+          expires_at?: string
+          failure_reason?: string | null
+          id?: string
+          reasons?: Database["public"]["Enums"]["approval_reason"][]
+          requested_by?: Database["public"]["Enums"]["approval_requester"]
+          reviewer_id?: string | null
+          reviewer_note?: string | null
+          seller_id?: string
+          status?: Database["public"]["Enums"]["approval_status"]
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "approval_requests_workspace_seller_fkey"
+            columns: ["workspace_id", "seller_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id", "seller_id"]
+          },
+        ]
+      }
       categories: {
         Row: {
           channel_mappings: Json
@@ -1280,6 +1348,14 @@ export type Database = {
           state: Database["public"]["Enums"]["conversation_state"]
         }[]
       }
+      is_allowed_approval_status_transition: {
+        Args: {
+          actor: Database["public"]["Enums"]["approval_actor"]
+          from_status: Database["public"]["Enums"]["approval_status"]
+          to_status: Database["public"]["Enums"]["approval_status"]
+        }
+        Returns: boolean
+      }
       is_allowed_order_status_transition: {
         Args: {
           from_status: Database["public"]["Enums"]["order_status"]
@@ -1302,6 +1378,32 @@ export type Database = {
       }
     }
     Enums: {
+      approval_action_kind:
+        | "order.confirm_ai_draft"
+        | "stock.update"
+        | "courier.book_shipment"
+        | "courier.cancel_shipment"
+        | "product.update_price"
+        | "product.update_product"
+      approval_actor: "seller" | "system"
+      approval_entity_type: "order" | "product" | "product_variant"
+      approval_reason:
+        | "ai_confirms_order"
+        | "ai_changes_stock"
+        | "cod_high_value"
+        | "customer_flagged"
+        | "customer_has_returns"
+        | "cancels_booked_shipment"
+        | "ai_changes_price"
+        | "ai_changes_product"
+      approval_requester: "ai_copilot" | "ai_sales_agent" | "system"
+      approval_status:
+        | "pending"
+        | "approved"
+        | "rejected"
+        | "expired"
+        | "executed"
+        | "failed"
       conversation_state:
         | "open"
         | "ai_active"
@@ -1479,6 +1581,35 @@ export const Constants = {
   },
   public: {
     Enums: {
+      approval_action_kind: [
+        "order.confirm_ai_draft",
+        "stock.update",
+        "courier.book_shipment",
+        "courier.cancel_shipment",
+        "product.update_price",
+        "product.update_product",
+      ],
+      approval_actor: ["seller", "system"],
+      approval_entity_type: ["order", "product", "product_variant"],
+      approval_reason: [
+        "ai_confirms_order",
+        "ai_changes_stock",
+        "cod_high_value",
+        "customer_flagged",
+        "customer_has_returns",
+        "cancels_booked_shipment",
+        "ai_changes_price",
+        "ai_changes_product",
+      ],
+      approval_requester: ["ai_copilot", "ai_sales_agent", "system"],
+      approval_status: [
+        "pending",
+        "approved",
+        "rejected",
+        "expired",
+        "executed",
+        "failed",
+      ],
       conversation_state: [
         "open",
         "ai_active",
