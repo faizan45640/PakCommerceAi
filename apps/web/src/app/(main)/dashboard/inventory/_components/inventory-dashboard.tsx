@@ -18,9 +18,7 @@ import { InventoryKpiCards } from "./inventory-kpi-cards";
 import { InventoryStockLevels } from "./inventory-stock-levels";
 import { LowStockAlerts } from "./low-stock-alerts";
 import { OversellingFlags } from "./overselling-flags";
-import { PartnerAccessLog } from "./partner-access-log";
 import { StockHistory } from "./stock-history";
-import { SyncRules } from "./sync-rules";
 import { SyncStatus } from "./sync-status";
 
 interface InventoryData {
@@ -138,12 +136,12 @@ export function InventoryDashboard() {
               onClick={() => void handleSyncAll()}
             >
               <RefreshCw className={syncBusy ? "size-4 animate-spin" : "size-4"} />
-              {syncBusy ? "Syncing…" : "Sync All Stores"}
+              {syncBusy ? "Syncingâ€¦" : "Sync All Stores"}
             </Button>
             <Button asChild size="sm" variant="outline">
-              <Link href="/dashboard/settings">
+              <Link href="/dashboard/store-sync">
                 <Settings2 className="size-4" />
-                Sync Settings
+                Store Sync
               </Link>
             </Button>
             <Button asChild size="sm">
@@ -201,15 +199,6 @@ export function InventoryDashboard() {
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
             <div className="xl:col-span-12">
               <StockHistory movements={data.movements.items} total={data.movements.meta.total} />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
-            <div className="xl:col-span-6">
-              <SyncRules workspaceId={data.workspaceId} stores={data.stores} />
-            </div>
-            <div className="xl:col-span-6">
-              <PartnerAccessLog workspaceId={data.workspaceId} stores={data.stores} />
             </div>
           </div>
         </>

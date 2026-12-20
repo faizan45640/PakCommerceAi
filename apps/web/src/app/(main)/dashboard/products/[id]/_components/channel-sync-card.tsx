@@ -154,7 +154,7 @@ export function ChannelSyncCard({ workspaceId, productId, onStockChanged }: Chan
         ) : channels.length === 0 ? (
           <div className="rounded-lg border border-dashed p-4 text-center text-xs text-muted-foreground">
             No stores connected yet.{" "}
-            <Link href="/dashboard/settings" className="font-medium text-foreground underline">
+            <Link href="/dashboard/store-sync" className="font-medium text-foreground underline">
               Connect Shopify or WooCommerce
             </Link>
           </div>

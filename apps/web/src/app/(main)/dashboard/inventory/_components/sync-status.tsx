@@ -27,7 +27,7 @@ export function SyncStatus({ stores }: { stores: StoreSummary[] }) {
       <CardHeader>
         <CardTitle className="text-sm">Sync Status</CardTitle>
         <CardAction>
-          <Link href="/dashboard/settings" className="flex items-center gap-1 text-muted-foreground text-xs">
+          <Link href="/dashboard/store-sync" className="flex items-center gap-1 text-muted-foreground text-xs">
             Manage Sync <ArrowRight className="size-4" />
           </Link>
         </CardAction>
@@ -37,10 +37,10 @@ export function SyncStatus({ stores }: { stores: StoreSummary[] }) {
           <EmptyState
             icon={<Store className="size-5" />}
             title="No stores connected yet"
-            description="Connect Shopify or WooCommerce in Settings to sync products and orders."
+            description="Connect Shopify or WooCommerce on the Store Sync page."
             action={
-              <Link href="/dashboard/settings" className="text-primary text-sm underline underline-offset-2">
-                Go to Settings
+              <Link href="/dashboard/store-sync" className="text-primary text-sm underline underline-offset-2">
+                Open Store Sync
               </Link>
             }
             className="py-10"
