@@ -482,3 +482,19 @@ describe("what was asked for never changes", () => {
     });
   });
 });
+
+describe("deleting a seller", () => {
+  it("removes their decided requests with the account instead of blocking the delete", async () => {
+    await withRollback(client, async () => {
+      const { seller, requestId } = await pendingStockRequest("ap-delete-seller");
+      await decide(seller, requestId, "approved", "Fine");
+
+      await client.query("delete from auth.users where id = $1", [seller.userId]);
+      // reviewer_id is checked at commit; run that check now, inside the test's transaction.
+      await client.query("set constraints all immediate");
+
+      const { rows } = await client.query("select 1 from public.approval_requests where id = $1", [requestId]);
+      expect(rows).toHaveLength(0);
+    });
+  });
+});
