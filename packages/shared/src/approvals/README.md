@@ -15,6 +15,8 @@ Import from `@pakcommerce/shared/approvals` or the package root.
 | `stock.update` | A variant's quantity on hand is set to the proposed number | The AI asks: **always** |
 | `courier.book_shipment` | The order is booked with a courier | Cash on delivery **and** any of: total ≥ PKR 20,000, customer `flagged`, customer `has_returns`. Prepaid never waits |
 | `courier.cancel_shipment` | A booked shipment is cancelled | **Always** (unless the seller does it) |
+| `product.update_price` | A variant's selling price (and optional compare-at price) changes | The AI asks: **always** (FR-08, FR-18) |
+| `product.update_product` | A product's title, description, status or tags change | The AI asks: **always** (FR-08, FR-18) |
 
 A **seller's own action never waits**: the queue is only for the AI
 (`ai_copilot`, `ai_sales_agent`) and automation (`system`).
@@ -30,6 +32,12 @@ rules elsewhere. It returns every reason that applied:
 | `customer_flagged` | The customer has a risk note |
 | `customer_has_returns` | The customer returned an order before |
 | `cancels_booked_shipment` | A booked shipment would be cancelled |
+| `ai_changes_price` | The AI wants to change a price |
+| `ai_changes_product` | The AI wants to change a product's details |
+
+Price and product changes from automation (`system`, for example a store
+import) do not wait: the queue guards AI decisions, not data the seller's own
+store sends in.
 
 Customer tags come from `deriveCustomerTags` in the customer contract.
 
@@ -57,7 +65,11 @@ move (`assertApprovalTransition`).
   entityType, entityId, reasons, status, reviewerId, reviewerNote,
   failureReason, createdAt, expiresAt, decidedAt, executedAt`.
   - `entityType`/`entityId` are the record the action changes
-    (`approvalEntityOf`): the order, or the product variant for stock.
+    (`approvalEntityOf`): the order; the product variant for stock and price;
+    the product for details.
+  - `product.update_product` carries `current` and `changes`
+    (`productDetailsFieldsSchema`: title, description, status, tags). At
+    least one field changes, and each changed field has its current value.
   - `reviewerId` and `decidedAt` are set exactly when a seller decided.
     `executedAt` is set only on `executed`, and `failureReason` only on `failed`.
 - `createApprovalRequestInputSchema`: `workspaceId, requestedBy, action`. The
@@ -65,15 +77,18 @@ move (`assertApprovalTransition`).
 - `approvalDecisionInputSchema`: `workspaceId, decision (approve | reject),
   note?` (max 500 characters).
 - `approvalDiff(action)`: before/after lines for the queue's diff preview.
+  Prices are shown with `formatRupees` (`Rs 4,200`).
 
 ## Today vs. this contract
 
 - The WhatsApp agent's `waiting_approval` conversations and
   `POST /api/v1/conversations/:id/order-approval` are the current form of
   `order.confirm_ai_draft`. They stay until T-093 records them as requests.
-- Rafiq's in-chat Approve/Deny on write tools (`needsApproval`) stays as it is.
-  Price, product details and SQL writes are approved in the chat and do not go
-  through this queue. Rafiq's `updateProductStock` maps to `stock.update` once
-  T-093 lands.
+- Rafiq's write tools map onto this contract, so none of them can skip
+  approval (FR-08, FR-18): `updateProductStock` → `stock.update`,
+  `updateProductPrice` (`update-price.ts`) → `product.update_price`,
+  `updateProductDetails` (`update-product.ts`) → `product.update_product`.
+  Until T-093 lands they keep their in-chat Approve/Deny (`needsApproval`).
+  Generic SQL writes (`mutateDatabase`) stay chat-approved only.
 - No courier integration exists yet. The courier kinds fix the rules now, so
   the courier engine queues through the same path when it is built.

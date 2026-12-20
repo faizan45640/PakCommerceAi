@@ -21,12 +21,18 @@ export const approvalsContractVersion = "2026-12-20";
  * - `stock.update`: set a variant's quantity on hand to a proposed number.
  * - `courier.book_shipment`: hand an order to a courier.
  * - `courier.cancel_shipment`: cancel a shipment that is already booked.
+ * - `product.update_price`: change a variant's selling price (and optional
+ *   compare-at price). Rafiq's `updateProductPrice` (FR-08, FR-18).
+ * - `product.update_product`: change a product's title, description, status
+ *   or tags. Rafiq's `updateProductDetails` (FR-08, FR-18).
  */
 export const approvalActionKindValues = [
   "order.confirm_ai_draft",
   "stock.update",
   "courier.book_shipment",
   "courier.cancel_shipment",
+  "product.update_price",
+  "product.update_product",
 ] as const;
 
 /**
@@ -43,6 +49,8 @@ export const approvalReasonValues = [
   "customer_flagged",
   "customer_has_returns",
   "cancels_booked_shipment",
+  "ai_changes_price",
+  "ai_changes_product",
 ] as const;
 
 export const approvalStatusValues = [
@@ -58,7 +66,7 @@ export const approvalStatusValues = [
 export const approvalActorValues = ["seller", "system"] as const;
 
 /** What an approved action changes. */
-export const approvalEntityTypeValues = ["order", "product_variant"] as const;
+export const approvalEntityTypeValues = ["order", "product", "product_variant"] as const;
 
 export const approvalActionKindSchema = z.enum(approvalActionKindValues);
 export const approvalRequesterSchema = z.enum(approvalRequesterValues);
@@ -128,11 +136,67 @@ export const cancelShipmentActionSchema = z.object({
   reason: z.string().trim().max(APPROVAL_NOTE_MAX_LENGTH).nullable(),
 });
 
+export const priceUpdateActionSchema = z
+  .object({
+    kind: z.literal("product.update_price"),
+    variantId: idSchema,
+    productTitle: z.string().trim().min(1).max(180),
+    variantTitle: z.string().trim().min(1).max(160).nullable(),
+    /** The price when the AI proposed the change, for the diff preview. */
+    currentPrice: moneySchema,
+    proposedPrice: moneySchema,
+    /** Strike-through price for a sale. Null leaves it unchanged. */
+    proposedCompareAtPrice: moneySchema.nullable(),
+    reason: z.string().trim().max(APPROVAL_NOTE_MAX_LENGTH).nullable(),
+  })
+  .refine((action) => action.proposedPrice.amountMinor > 0, {
+    path: ["proposedPrice"],
+    message: "A price must be above zero.",
+  });
+
+/** The product fields Rafiq may change. Every field is optional; only the ones present change. */
+export const productDetailsFieldsSchema = z
+  .object({
+    title: z.string().trim().min(1).max(255),
+    description: z.string().trim().max(5000).nullable(),
+    status: z.enum(["active", "draft", "archived"]),
+    tags: z.array(z.string().trim().min(1).max(50)).max(50),
+  })
+  .partial();
+
+export const productUpdateActionSchema = z
+  .object({
+    kind: z.literal("product.update_product"),
+    productId: idSchema,
+    productTitle: z.string().trim().min(1).max(255),
+    /** The values of the changed fields when the AI proposed them, for the diff preview. */
+    current: productDetailsFieldsSchema,
+    changes: productDetailsFieldsSchema,
+    reason: z.string().trim().max(APPROVAL_NOTE_MAX_LENGTH).nullable(),
+  })
+  .superRefine((action, ctx) => {
+    const changed = Object.keys(action.changes);
+    if (changed.length === 0) {
+      ctx.addIssue({ code: "custom", path: ["changes"], message: "At least one field must change." });
+    }
+    for (const field of changed) {
+      if (!(field in action.current)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["current", field],
+          message: "Every changed field needs its current value.",
+        });
+      }
+    }
+  });
+
 export const approvalActionSchema = z.discriminatedUnion("kind", [
   confirmAiDraftActionSchema,
   stockUpdateActionSchema,
   bookShipmentActionSchema,
   cancelShipmentActionSchema,
+  priceUpdateActionSchema,
+  productUpdateActionSchema,
 ]);
 
 export type ApprovalAction = z.infer<typeof approvalActionSchema>;
@@ -142,7 +206,10 @@ export function approvalEntityOf(action: ApprovalAction): {
   type: ApprovalEntityType;
   id: string;
 } {
-  if (action.kind === "stock.update") return { type: "product_variant", id: action.variantId };
+  if (action.kind === "stock.update" || action.kind === "product.update_price") {
+    return { type: "product_variant", id: action.variantId };
+  }
+  if (action.kind === "product.update_product") return { type: "product", id: action.productId };
   return { type: "order", id: action.orderId };
 }
 
@@ -177,6 +244,8 @@ const isAi = (requester: ApprovalRequester) =>
  * - Booking a courier waits when it is cash on delivery and the total is high
  *   or the customer is flagged or has returned orders before. Prepaid does not wait.
  * - Cancelling a booked shipment always waits.
+ * - The AI changing a price or a product's details always waits (FR-08, FR-18).
+ *   Automation (for example a store import) does not: it is not the AI deciding.
  */
 export function approvalRequirement(
   action: ApprovalAction,
@@ -209,6 +278,14 @@ export function approvalRequirement(
     }
     case "courier.cancel_shipment": {
       reasons.push("cancels_booked_shipment");
+      break;
+    }
+    case "product.update_price": {
+      if (isAi(context.requestedBy)) reasons.push("ai_changes_price");
+      break;
+    }
+    case "product.update_product": {
+      if (isAi(context.requestedBy)) reasons.push("ai_changes_product");
       break;
     }
   }
@@ -383,7 +460,29 @@ export interface ApprovalDiffLine {
   after: string;
 }
 
-/** Before/after lines for the queue's diff preview. Plain text; the UI formats money itself. */
+/** `Rs 4,200` or `Rs 4,200.50` from PKR minor units. Fixed format, independent of the machine's locale. */
+export function formatRupees(amountMinor: number): string {
+  const rupees = Math.trunc(Math.abs(amountMinor) / 100);
+  const paisa = Math.abs(amountMinor) % 100;
+  const grouped = String(rupees).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const sign = amountMinor < 0 ? "-" : "";
+  return `${sign}Rs ${grouped}${paisa === 0 ? "" : `.${String(paisa).padStart(2, "0")}`}`;
+}
+
+const PRODUCT_FIELD_LABELS = {
+  title: "Title",
+  description: "Description",
+  status: "Status",
+  tags: "Tags",
+} as const;
+
+function showProductField(value: string | string[] | null | undefined): string {
+  if (value === null || value === undefined || value === "") return "(empty)";
+  if (Array.isArray(value)) return value.length === 0 ? "(none)" : value.join(", ");
+  return value;
+}
+
+/** Before/after lines for the queue's diff preview, as plain text. */
 export function approvalDiff(action: ApprovalAction): ApprovalDiffLine[] {
   switch (action.kind) {
     case "order.confirm_ai_draft":
@@ -409,5 +508,29 @@ export function approvalDiff(action: ApprovalAction): ApprovalDiffLine[] {
           after: "cancelled",
         },
       ];
+    case "product.update_price": {
+      const name = action.variantTitle ? `${action.productTitle} (${action.variantTitle})` : action.productTitle;
+      const lines: ApprovalDiffLine[] = [
+        {
+          field: `${name} price`,
+          before: formatRupees(action.currentPrice.amountMinor),
+          after: formatRupees(action.proposedPrice.amountMinor),
+        },
+      ];
+      if (action.proposedCompareAtPrice) {
+        lines.push({
+          field: `${name} compare-at price`,
+          before: "unchanged",
+          after: formatRupees(action.proposedCompareAtPrice.amountMinor),
+        });
+      }
+      return lines;
+    }
+    case "product.update_product":
+      return (Object.keys(action.changes) as (keyof typeof PRODUCT_FIELD_LABELS)[]).map((field) => ({
+        field: `${action.productTitle} ${PRODUCT_FIELD_LABELS[field].toLowerCase()}`,
+        before: showProductField(action.current[field]),
+        after: showProductField(action.changes[field]),
+      }));
   }
 }

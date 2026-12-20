@@ -15,6 +15,7 @@ import {
   assertApprovalTransition,
   canTransitionApproval,
   createApprovalRequestInputSchema,
+  formatRupees,
   isApprovalExpired,
   type ApprovalAction,
 } from "./index.js";
@@ -318,5 +319,115 @@ describe("approvalDiff", () => {
     expect(approvalDiff(cancelShipment)).toEqual([
       { field: "Shipment", before: "booked with TCS (TCS123456)", after: "cancelled" },
     ]);
+  });
+});
+
+const PRODUCT_ID = "77777777-7777-4777-8777-777777777777";
+
+const priceUpdate: ApprovalAction = {
+  kind: "product.update_price",
+  variantId: VARIANT_ID,
+  productTitle: "Lawn kurta",
+  variantTitle: "Medium",
+  currentPrice: pkr(420_000),
+  proposedPrice: pkr(380_000),
+  proposedCompareAtPrice: null,
+  reason: "Eid sale",
+};
+
+const productUpdate: ApprovalAction = {
+  kind: "product.update_product",
+  productId: PRODUCT_ID,
+  productTitle: "Lawn kurta",
+  current: { title: "Lawn kurta", status: "active" },
+  changes: { title: "Lawn kurta (Eid edition)", status: "archived" },
+  reason: null,
+};
+
+describe("Rafiq's price and product edits (FR-08, FR-18)", () => {
+  it("always holds an AI price or product change", () => {
+    for (const requestedBy of ["ai_copilot", "ai_sales_agent"] as const) {
+      expect(approvalRequirement(priceUpdate, { requestedBy })).toEqual({
+        required: true,
+        reasons: ["ai_changes_price"],
+      });
+      expect(approvalRequirement(productUpdate, { requestedBy })).toEqual({
+        required: true,
+        reasons: ["ai_changes_product"],
+      });
+    }
+  });
+
+  it("does not hold the seller or automation", () => {
+    for (const requestedBy of ["seller", "system"] as const) {
+      expect(approvalRequirement(priceUpdate, { requestedBy }).required).toBe(false);
+      expect(approvalRequirement(productUpdate, { requestedBy }).required).toBe(false);
+    }
+  });
+
+  it("names the variant for a price and the product for details", () => {
+    expect(approvalEntityOf(priceUpdate)).toEqual({ type: "product_variant", id: VARIANT_ID });
+    expect(approvalEntityOf(productUpdate)).toEqual({ type: "product", id: PRODUCT_ID });
+  });
+
+  it("accepts both actions and refuses a zero price", () => {
+    expect(approvalActionSchema.safeParse(priceUpdate).success).toBe(true);
+    expect(approvalActionSchema.safeParse(productUpdate).success).toBe(true);
+    expect(approvalActionSchema.safeParse({ ...priceUpdate, proposedPrice: pkr(0) }).success).toBe(false);
+  });
+
+  it("refuses a product edit that changes nothing or lacks a current value", () => {
+    expect(approvalActionSchema.safeParse({ ...productUpdate, changes: {} }).success).toBe(false);
+    expect(
+      approvalActionSchema.safeParse({ ...productUpdate, current: { title: "Lawn kurta" } }).success,
+    ).toBe(false);
+    expect(
+      approvalActionSchema.safeParse({ ...productUpdate, changes: { status: "deleted" } }).success,
+    ).toBe(false);
+  });
+
+  it("accepts a stored request for each, with a matching entity", () => {
+    expect(
+      approvalRequestSchema.safeParse(
+        request({ action: priceUpdate, reasons: ["ai_changes_price"] }),
+      ).success,
+    ).toBe(true);
+    expect(
+      approvalRequestSchema.safeParse(
+        request({ action: productUpdate, entityType: "product", entityId: PRODUCT_ID, reasons: ["ai_changes_product"] }),
+      ).success,
+    ).toBe(true);
+  });
+
+  it("shows prices in rupees and each changed field before and after", () => {
+    expect(approvalDiff(priceUpdate)).toEqual([
+      { field: "Lawn kurta (Medium) price", before: "Rs 4,200", after: "Rs 3,800" },
+    ]);
+    expect(approvalDiff({ ...priceUpdate, proposedCompareAtPrice: pkr(420_000) })[1]).toEqual({
+      field: "Lawn kurta (Medium) compare-at price",
+      before: "unchanged",
+      after: "Rs 4,200",
+    });
+    expect(approvalDiff(productUpdate)).toEqual([
+      { field: "Lawn kurta title", before: "Lawn kurta", after: "Lawn kurta (Eid edition)" },
+      { field: "Lawn kurta status", before: "active", after: "archived" },
+    ]);
+    expect(
+      approvalDiff({
+        ...productUpdate,
+        current: { tags: [], description: null },
+        changes: { tags: ["eid", "lawn"], description: "Soft lawn" },
+      } as ApprovalAction),
+    ).toEqual([
+      { field: "Lawn kurta tags", before: "(none)", after: "eid, lawn" },
+      { field: "Lawn kurta description", before: "(empty)", after: "Soft lawn" },
+    ]);
+  });
+
+  it("formats rupees with grouping and paisa", () => {
+    expect(formatRupees(0)).toBe("Rs 0");
+    expect(formatRupees(420_000)).toBe("Rs 4,200");
+    expect(formatRupees(123_456_789)).toBe("Rs 1,234,567.89");
+    expect(formatRupees(5)).toBe("Rs 0.05");
   });
 });
