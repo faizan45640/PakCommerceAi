@@ -1,12 +1,15 @@
 import {
-  decryptSecretText,
+  createStoreConnector,
   parsePriceToMinor,
   verifyWooCommerceWebhookHmac,
+  type NormalizedExternalVariant,
 } from "@pakcommerce/integrations/stores";
 import express, { Router } from "express";
 
 import { createApiSupabaseAdminClient } from "../lib/supabase.js";
+import { readStoreCredentialsSecret, readVaultSecret } from "./credential-vault.js";
 import { importExternalOrder, mapWooCommerceOrderPayload } from "./external-order-import.js";
+import { applyInboundStoreStock } from "./store-inbound.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function untyped(client: unknown): any {
@@ -27,7 +30,7 @@ function normalizeOriginUrl(raw: string | undefined): string | null {
 /**
  * Public WooCommerce webhook receiver — mounted BEFORE `express.json()` so
  * `X-WC-Webhook-Signature` is verified over the exact raw request bytes
- * using each store's own encrypted `webhook_secret_enc` (SEC-03).
+ * using each store's own Vault-backed webhook secret (SEC-03).
  */
 export function createWooCommerceWebhookRouter(): Router {
   const router = Router();
@@ -63,7 +66,9 @@ export function createWooCommerceWebhookRouter(): Router {
       const admin = createApiSupabaseAdminClient();
       const { data: stores } = await untyped(admin)
         .from("connected_stores")
-        .select("id, workspace_id, seller_id, store_url, order_count, webhook_secret_enc")
+        .select(
+          "id, workspace_id, seller_id, store_url, order_count, webhook_secret_id, credentials_secret_id",
+        )
         .eq("provider", "woocommerce")
         .ilike("store_url", `${sourceUrl}%`);
 
@@ -73,18 +78,23 @@ export function createWooCommerceWebhookRouter(): Router {
         seller_id: string;
         store_url: string;
         order_count: number;
-        webhook_secret_enc: string | null;
+        webhook_secret_id: string | null;
+        credentials_secret_id: string | null;
       }>;
 
-      const matched = storeRows.find((store) => {
-        if (!store.webhook_secret_enc) return false;
+      let matched: (typeof storeRows)[number] | undefined;
+      for (const store of storeRows) {
+        if (!store.webhook_secret_id) continue;
         try {
-          const secret = decryptSecretText(store.webhook_secret_enc);
-          return verifyWooCommerceWebhookHmac(rawBody, signature, secret);
+          const secret = await readVaultSecret(store.webhook_secret_id);
+          if (verifyWooCommerceWebhookHmac(rawBody, signature, secret)) {
+            matched = store;
+            break;
+          }
         } catch {
-          return false;
+          // Try the next store when a Vault secret cannot be read.
         }
-      });
+      }
 
       if (!matched) {
         response.status(401).json({ error: "Invalid WooCommerce webhook signature." });
@@ -129,72 +139,128 @@ export function createWooCommerceWebhookRouter(): Router {
           const extProductId = String(payload.id);
           const { data: links } = await untyped(admin)
             .from("product_external_links")
-            .select("product_id, variant_id")
+            .select("id, product_id, variant_id, external_variant_id, sync_enabled")
             .eq("store_id", matched.id)
             .eq("external_product_id", extProductId);
 
-          const linkList = (links ?? []) as Array<{ product_id: string; variant_id: string }>;
+          const linkList = ((links ?? []) as Array<{
+            id: string;
+            product_id: string;
+            variant_id: string;
+            external_variant_id: string;
+            sync_enabled: boolean;
+          }>).filter((link) => link.sync_enabled);
           if (linkList.length > 0) {
             const productId = linkList[0]!.product_id;
             const rawStatus = String(payload.status ?? "").toLowerCase();
             const status =
               rawStatus === "publish" ? "active" : rawStatus === "trash" ? "archived" : "draft";
 
+            const productPatch: Record<string, unknown> = {};
             if (typeof payload.name === "string" && payload.name.trim()) {
+              productPatch.title = payload.name.trim();
+            }
+            if (typeof payload.status === "string" && payload.status.trim()) {
+              productPatch.status = status;
+            }
+            if (Object.keys(productPatch).length > 0) {
               await untyped(admin)
                 .from("products")
-                .update({ title: payload.name.trim(), status })
+                .update(productPatch)
                 .eq("id", productId)
                 .eq("workspace_id", matched.workspace_id);
             }
 
-            if (linkList.length === 1) {
-              const variantId = linkList[0]!.variant_id;
+            const isVariable =
+              String(payload.type ?? "").toLowerCase() === "variable" || linkList.length > 1;
+            let variantsByExtId: Map<string, NormalizedExternalVariant> | null = null;
+            if (isVariable && matched.credentials_secret_id) {
+              try {
+                const credentials = await readStoreCredentialsSecret(
+                  matched.credentials_secret_id,
+                );
+                const connector = createStoreConnector(matched.store_url, credentials, fetch);
+                if (connector.fetchVariants) {
+                  const variants = await connector.fetchVariants(extProductId);
+                  variantsByExtId = new Map(variants.map((v) => [v.externalId, v]));
+                }
+              } catch (error) {
+                console.warn(
+                  `[woocommerce-webhook] Could not fetch variations for product ${extProductId}:`,
+                  error,
+                );
+              }
+            }
+
+            for (const link of linkList) {
+              const normalized = variantsByExtId?.get(link.external_variant_id);
+              if (normalized) {
+                const patch: Record<string, unknown> = {
+                  price_amount_minor: normalized.priceAmountMinor,
+                };
+                if (normalized.sku !== undefined) patch.sku = normalized.sku;
+                if (
+                  normalized.trackInventory &&
+                  normalized.quantityOnHand !== null
+                ) {
+                  await untyped(admin)
+                    .from("product_variants")
+                    .update(patch)
+                    .eq("id", link.variant_id)
+                    .eq("workspace_id", matched.workspace_id);
+                  await applyInboundStoreStock({
+                    linkId: link.id,
+                    storeId: matched.id,
+                    workspaceId: matched.workspace_id,
+                    sellerId: matched.seller_id,
+                    productId,
+                    variantId: link.variant_id,
+                    storeQty: normalized.quantityOnHand,
+                    note: "Product updated on WooCommerce",
+                  });
+                } else {
+                  await untyped(admin)
+                    .from("product_variants")
+                    .update(patch)
+                    .eq("id", link.variant_id)
+                    .eq("workspace_id", matched.workspace_id);
+                }
+                continue;
+              }
+
+              if (isVariable || linkList.length !== 1) continue;
+
+              // Simple product: the payload itself describes the only linked variant.
               const patch: Record<string, unknown> = {};
               if (payload.price !== undefined && payload.price !== "") {
                 patch.price_amount_minor = parsePriceToMinor(String(payload.price));
               }
               if (typeof payload.sku === "string") patch.sku = payload.sku.trim() || null;
-
-              const managesStock = Boolean(payload.manage_stock);
-              const nextQty =
-                managesStock && typeof payload.stock_quantity === "number"
-                  ? Math.max(0, Math.round(payload.stock_quantity))
-                  : null;
-
-              if (managesStock && nextQty !== null) {
-                const { data: current } = await untyped(admin)
-                  .from("product_variants")
-                  .select("quantity_on_hand")
-                  .eq("id", variantId)
-                  .maybeSingle();
-                const beforeQty =
-                  typeof current?.quantity_on_hand === "number" ? current.quantity_on_hand : 0;
-
-                patch.track_inventory = true;
-                patch.quantity_on_hand = nextQty;
-
-                if (beforeQty !== nextQty) {
-                  await untyped(admin).from("stock_movements").insert({
-                    workspace_id: matched.workspace_id,
-                    seller_id: matched.seller_id,
-                    product_id: productId,
-                    variant_id: variantId,
-                    reason: "correction",
-                    quantity_delta: nextQty - beforeQty,
-                    before_quantity_on_hand: beforeQty,
-                    after_quantity_on_hand: nextQty,
-                    note: "Product updated on WooCommerce",
-                  });
-                }
-              }
-
               if (Object.keys(patch).length > 0) {
                 await untyped(admin)
                   .from("product_variants")
                   .update(patch)
-                  .eq("id", variantId)
+                  .eq("id", link.variant_id)
                   .eq("workspace_id", matched.workspace_id);
+              }
+
+              const managesStock = Boolean(payload.manage_stock);
+              if (managesStock && typeof payload.stock_quantity === "number") {
+                await applyInboundStoreStock({
+                  linkId: link.id,
+                  storeId: matched.id,
+                  workspaceId: matched.workspace_id,
+                  sellerId: matched.seller_id,
+                  productId,
+                  variantId: link.variant_id,
+                  storeQty: payload.stock_quantity,
+                  note: "Product updated on WooCommerce",
+                });
+              } else {
+                await untyped(admin)
+                  .from("product_external_links")
+                  .update({ last_synced_at: nowIso, updated_at: nowIso })
+                  .eq("id", link.id);
               }
             }
           }

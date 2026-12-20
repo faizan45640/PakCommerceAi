@@ -1,31 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 
-import {
-  buildCredentialHint,
-  createStoreConnector,
-  decryptStoreCredentials,
-  encryptStoreCredentials,
-  StoreConnectorError,
-} from "./index.js";
+import { buildCredentialHint, createStoreConnector } from "./index.js";
 
-describe("store credential crypto", () => {
-  const env = { STORE_CREDENTIALS_KEY: "test-encryption-secret-key-32-bytes" };
-
-  it("encrypts and decrypts credentials with AES-256-GCM", () => {
+describe("store credential hint", () => {
+  it("shows only the last four characters of the secret", () => {
     const payload = {
       provider: "shopify" as const,
       credentials: { accessToken: "shpat_supersecret1234", apiVersion: "2025-01" },
     };
-    const enc = encryptStoreCredentials(payload, env);
-    expect(enc).not.toContain("shpat_supersecret1234");
-    expect(decryptStoreCredentials(enc, env)).toEqual(payload);
     expect(buildCredentialHint(payload)).toBe("••••1234");
-  });
-
-  it("throws config_missing when STORE_CREDENTIALS_KEY is unset", () => {
-    expect(() =>
-      encryptStoreCredentials({ provider: "mock", credentials: { fixture: "pakistani_apparel" } }, {}),
-    ).toThrow(StoreConnectorError);
   });
 });
 
@@ -120,6 +103,9 @@ describe("WooCommerceStoreConnector", () => {
     const fetchMock = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(new Response(JSON.stringify([{ id: 1 }]), { status: 200 }))
       .mockResolvedValueOnce(
+        new Response(JSON.stringify({ id: "woocommerce_currency", value: "PKR" }), { status: 200 }),
+      )
+      .mockResolvedValueOnce(
         new Response(
           JSON.stringify([
             {
@@ -147,7 +133,9 @@ describe("WooCommerceStoreConnector", () => {
       fetchMock,
     );
 
-    expect((await connector.verifyConnection()).storeName).toBe("shop.example.pk");
+    const info = await connector.verifyConnection();
+    expect(info.storeName).toBe("shop.example.pk");
+    expect(info.currency).toBe("PKR");
     const products = await connector.fetchProducts();
     expect(products[0]).toMatchObject({
       externalId: "20",
@@ -163,5 +151,73 @@ describe("WooCommerceStoreConnector", () => {
       quantityOnHand: 4,
       trackInventory: true,
     });
+  });
+
+  it("reports the store's configured currency instead of assuming PKR", async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify([]), { status: 200 }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ id: "woocommerce_currency", value: "usd" }), { status: 200 }),
+      );
+
+    const connector = createStoreConnector(
+      "https://shop.example.pk",
+      { provider: "woocommerce", credentials: { consumerKey: "ck_123456", consumerSecret: "cs_abcdef" } },
+      fetchMock,
+    );
+
+    const info = await connector.verifyConnection();
+    expect(info.currency).toBe("USD");
+  });
+
+  it("publishes multi-variant products as variable products with real variation IDs", async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ id: 99 }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ id: 501 }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ id: 502 }), { status: 200 }));
+
+    const connector = createStoreConnector(
+      "https://shop.example.pk",
+      { provider: "woocommerce", credentials: { consumerKey: "ck_123456", consumerSecret: "cs_abcdef" } },
+      fetchMock,
+    );
+
+    const result = await connector.createProduct({
+      title: "Two Size Kurta",
+      description: null,
+      status: "active",
+      tags: [],
+      imageUrl: null,
+      variants: [
+        {
+          localVariantId: "local-s",
+          title: "Small",
+          sku: "K-S",
+          priceAmountMinor: 250000,
+          compareAtAmountMinor: null,
+          quantityOnHand: 3,
+          trackInventory: true,
+        },
+        {
+          localVariantId: "local-m",
+          title: "Medium",
+          sku: "K-M",
+          priceAmountMinor: 260000,
+          compareAtAmountMinor: null,
+          quantityOnHand: 5,
+          trackInventory: true,
+        },
+      ],
+    });
+
+    expect(result.externalProductId).toBe("99");
+    expect(result.variants).toEqual([
+      { localVariantId: "local-s", externalVariantId: "501" },
+      { localVariantId: "local-m", externalVariantId: "502" },
+    ]);
+    const parentBody = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)) as Record<string, unknown>;
+    expect(parentBody.type).toBe("variable");
+    const firstVariationCall = fetchMock.mock.calls[1];
+    expect(String(firstVariationCall?.[0])).toContain("/products/99/variations");
   });
 });

@@ -9,6 +9,7 @@ import type {
 import { NotFoundError, ValidationError } from "../lib/http-errors.js";
 import { decodePageCursor, encodePageCursor } from "../lib/page-cursor.js";
 import type { SellerContext } from "../middleware/seller-context.js";
+import { notifyStockChanged } from "../stores/stock-events.js";
 import { toInventory, toStockMovement } from "./inventory-mapper.js";
 
 /**
@@ -48,6 +49,12 @@ export async function adjustStock(
   // an outage, not something the caller did, so it surfaces as a 500.
   if (movement.error) throw new Error(movement.error.message, { cause: movement.error });
   if (inventory.error) throw new Error(inventory.error.message, { cause: inventory.error });
+
+  void notifyStockChanged({
+    workspaceId: input.workspaceId,
+    variantIds: [input.variantId],
+    triggeredBy: "adjustment",
+  });
 
   return {
     inventory: toInventory(inventory.data),

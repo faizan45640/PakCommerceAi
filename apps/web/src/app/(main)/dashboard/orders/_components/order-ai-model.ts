@@ -9,6 +9,7 @@ export interface CreatedViaBadge {
 export function createdViaBadge(createdVia: OrderCreatedVia | undefined): CreatedViaBadge | null {
   if (createdVia === "whatsapp_ai") return { label: "Placed by AI · WhatsApp", tone: "success" };
   if (createdVia === "copilot") return { label: "Copilot", tone: "neutral" };
+  if (createdVia === "store_webhook") return { label: "Connected store", tone: "neutral" };
   return null;
 }
 

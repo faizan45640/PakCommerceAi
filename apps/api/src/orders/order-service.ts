@@ -11,7 +11,7 @@ import type {
 import { ConflictError, NotFoundError, ValidationError } from "../lib/http-errors.js";
 import { escapePostgrestFilterValue } from "../lib/postgrest.js";
 import { decodePageCursor, encodePageCursor } from "../lib/page-cursor.js";
-import { pushOrderVariantsToConnectedStores } from "../stores/sync-group-service.js";
+import { notifyStockChanged } from "../stores/stock-events.js";
 import type { SellerContext } from "../middleware/seller-context.js";
 import { assertDraftAmountsFit } from "./order-limits.js";
 import {
@@ -132,11 +132,18 @@ export async function transitionOrderStatus(
   if (error) throw translateTransitionError(error);
 
   const detail = await getOrderDetail(auth, workspaceId, orderId);
-  if (toStatus === "confirmed") {
-    void pushOrderVariantsToConnectedStores(
+  const lastHistory = detail.statusHistory[detail.statusHistory.length - 1];
+  const stockChanged =
+    lastHistory !== undefined &&
+    ((toStatus === "confirmed" && lastHistory.fromStatus === "draft") ||
+      (toStatus === "cancelled" && lastHistory.fromStatus === "confirmed") ||
+      toStatus === "returned");
+  if (stockChanged) {
+    void notifyStockChanged({
       workspaceId,
-      detail.items.map((item) => item.variantId),
-    );
+      variantIds: detail.items.map((item) => item.variantId),
+      triggeredBy: "order",
+    });
   }
   return detail;
 }

@@ -10,7 +10,12 @@ describe("health routes", () => {
     const response = await request(createApp()).get("/health");
 
     expect(response.status).toBe(200);
-    expect(response.body).toEqual({ status: "ok", service: "api" });
+    expect(response.body).toMatchObject({ status: "ok", service: "api" });
+    expect(response.body.queue).toMatchObject({
+      backend: "bullmq",
+      configured: false,
+      status: "disabled",
+    });
   });
 
   it("GET /api/v1 returns ok", async () => {
@@ -18,7 +23,12 @@ describe("health routes", () => {
     const response = await request(createApp()).get("/api/v1");
 
     expect(response.status).toBe(200);
-    expect(response.body).toEqual({ status: "ok", service: "api" });
+    expect(response.body).toMatchObject({ status: "ok", service: "api" });
+    expect(response.body.queue).toMatchObject({
+      backend: "bullmq",
+      configured: false,
+      status: "disabled",
+    });
   });
 
   it("protected API routes reject anonymous requests", async () => {

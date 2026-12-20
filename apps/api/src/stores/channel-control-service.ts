@@ -1,13 +1,12 @@
-import {
-  createStoreConnector,
-  decryptStoreCredentials,
-  type StoreCredentials,
-} from "@pakcommerce/integrations/stores";
+import { createStoreConnector } from "@pakcommerce/integrations/stores";
 
 import { ConflictError, NotFoundError } from "../lib/http-errors.js";
 import { createApiSupabaseAdminClient } from "../lib/supabase.js";
 import type { SellerContext } from "../middleware/seller-context.js";
-import { buildShopifyConnectorOptions } from "./store-service.js";
+import { buildShopifyConnectorOptions } from "./connector-options.js";
+import { readStoreCredentialsSecret } from "./credential-vault.js";
+import { enqueueProductEditPush, enqueueStockPush } from "./outbound-sync.js";
+import { setStoreStock } from "./store-stock.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function untyped(client: unknown): any {
@@ -173,7 +172,7 @@ export async function publishProductToStore(
     await Promise.all([
       untyped(admin)
         .from("connected_stores")
-        .select("id, name, store_url, provider, credentials_enc")
+        .select("id, name, store_url, provider, credentials_secret_id")
         .eq("id", storeId)
         .eq("workspace_id", workspaceId)
         .maybeSingle(),
@@ -204,7 +203,7 @@ export async function publishProductToStore(
   if (!product) throw new NotFoundError("Product not found.");
   if (!variants || variants.length === 0) throw new NotFoundError("Product has no options to publish.");
 
-  const payload: StoreCredentials = decryptStoreCredentials(store.credentials_enc as string);
+  const payload = await readStoreCredentialsSecret(store.credentials_secret_id as string | null);
   const connector = createStoreConnector(
     store.store_url as string,
     payload,
@@ -230,6 +229,11 @@ export async function publishProductToStore(
   });
 
   const nowIso = new Date().toISOString();
+  const variantQtyById = new Map(
+    (variants as Array<{ id: string; quantity_on_hand: number | null; track_inventory: boolean }>).map(
+      (v) => [v.id, v.track_inventory && v.quantity_on_hand !== null ? v.quantity_on_hand : null],
+    ),
+  );
   await untyped(admin).from("product_external_links").insert(
     published.variants.map((v) => ({
       store_id: storeId,
@@ -241,6 +245,7 @@ export async function publishProductToStore(
       product_id: productId,
       variant_id: v.localVariantId,
       sync_enabled: true,
+      last_synced_qty: variantQtyById.get(v.localVariantId) ?? null,
       last_synced_at: nowIso,
     })),
   );
@@ -279,23 +284,15 @@ export async function resolveStockConflict(
   const nowIso = new Date().toISOString();
 
   if (resolution === "keep_store") {
-    await untyped(admin)
-      .from("product_variants")
-      .update({ quantity_on_hand: externalQty, track_inventory: true })
-      .eq("id", link.variant_id)
-      .eq("workspace_id", workspaceId);
-
     if (centralQty !== externalQty) {
-      await untyped(admin).from("stock_movements").insert({
-        workspace_id: workspaceId,
-        seller_id: auth.sellerId,
-        product_id: link.product_id,
-        variant_id: link.variant_id,
-        reason: "correction",
-        quantity_delta: externalQty - centralQty,
-        before_quantity_on_hand: centralQty,
-        after_quantity_on_hand: externalQty,
+      await setStoreStock({
+        workspaceId,
+        variantId: link.variant_id,
+        targetQuantity: externalQty,
+        performedBy: auth.sellerId,
         note: "Resolved conflict: kept store stock value",
+        reason: "correction",
+        ensureTracked: true,
       });
     }
 
@@ -304,10 +301,18 @@ export async function resolveStockConflict(
       .update({
         conflict_external_qty: null,
         conflict_detected_at: null,
+        last_synced_qty: externalQty,
         last_synced_at: nowIso,
         updated_at: nowIso,
       })
       .eq("id", link.id);
+
+    void enqueueStockPush({
+      workspaceId,
+      variantIds: [link.variant_id],
+      excludeStoreIds: [link.store_id],
+      triggeredBy: "manual",
+    }).catch((err) => console.warn("[channel-sync] Outbound stock push warning:", err));
 
     return { message: `Updated PakCommerce stock to ${externalQty}.` };
   }
@@ -315,12 +320,12 @@ export async function resolveStockConflict(
   // keep_central: push central stock to the connected store.
   const { data: store } = await untyped(admin)
     .from("connected_stores")
-    .select("id, name, store_url, credentials_enc")
+    .select("id, name, store_url, credentials_secret_id")
     .eq("id", link.store_id)
     .maybeSingle();
   if (!store) throw new NotFoundError("Connected store not found.");
 
-  const payload: StoreCredentials = decryptStoreCredentials(store.credentials_enc as string);
+  const payload = await readStoreCredentialsSecret(store.credentials_secret_id as string | null);
   const connector = createStoreConnector(
     store.store_url as string,
     payload,
@@ -341,6 +346,7 @@ export async function resolveStockConflict(
       ...(result.externalLocationId ? { external_location_id: result.externalLocationId } : {}),
       conflict_external_qty: null,
       conflict_detected_at: null,
+      last_synced_qty: centralQty,
       last_synced_at: nowIso,
       updated_at: nowIso,
     })
@@ -349,7 +355,7 @@ export async function resolveStockConflict(
   return { message: `Updated ${store.name as string} stock to ${centralQty}.` };
 }
 
-/** Pushes title, description, status, or tag edits outbound to all enabled linked stores (non-blocking). */
+/** Pushes title, description, status, or tag edits outbound to all enabled linked stores (queued when Redis is configured). */
 export async function pushProductEditsToConnectedStores(
   workspaceId: string,
   productId: string,
@@ -361,65 +367,43 @@ export async function pushProductEditsToConnectedStores(
   },
 ): Promise<void> {
   try {
-    const admin = createApiSupabaseAdminClient();
-    const { data: links } = await untyped(admin)
-      .from("product_external_links")
-      .select("store_id, external_product_id, sync_enabled")
+    await enqueueProductEditPush({ workspaceId, productId, patch });
+  } catch (err) {
+    console.error("[channel-sync] Outbound product edit failed:", err);
+  }
+}
+
+/** Applies active category rules for a product: publishes it to each rule's store. */
+export async function applyCategorySyncRules(
+  auth: SellerContext,
+  workspaceId: string,
+  productId: string,
+  categoryIds: string[],
+): Promise<void> {
+  if (categoryIds.length === 0) return;
+  try {
+    const { data: rules, error } = await untyped(auth.db)
+      .from("category_sync_rules")
+      .select("store_id")
       .eq("workspace_id", workspaceId)
-      .eq("product_id", productId)
-      .eq("sync_enabled", true);
+      .eq("is_active", true)
+      .eq("auto_publish", true)
+      .in("category_id", categoryIds);
+    if (error) throw new Error(error.message, { cause: error });
 
-    const seen = new Set<string>();
-    const targets: Array<{ storeId: string; externalProductId: string }> = [];
-    for (const row of (links ?? []) as Array<{
-      store_id: string;
-      external_product_id: string;
-      sync_enabled: boolean;
-    }>) {
-      const key = `${row.store_id}:${row.external_product_id}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      targets.push({ storeId: row.store_id, externalProductId: row.external_product_id });
-    }
-    if (targets.length === 0) return;
-
-    const { data: stores } = await untyped(admin)
-      .from("connected_stores")
-      .select("id, store_url, credentials_enc")
-      .in("id", [...new Set(targets.map((t) => t.storeId))]);
-
-    const storeById = new Map<string, { id: string; store_url: string; credentials_enc: string }>();
-    for (const s of (stores ?? []) as Array<{ id: string; store_url: string; credentials_enc: string }>) {
-      storeById.set(s.id, s);
-    }
-
-    const nowIso = new Date().toISOString();
-    for (const target of targets) {
-      const store = storeById.get(target.storeId);
-      if (!store) continue;
+    for (const rule of (rules ?? []) as Array<{ store_id: string }>) {
       try {
-        const payload = decryptStoreCredentials(store.credentials_enc);
-        const connector = createStoreConnector(
-          store.store_url,
-          payload,
-          fetch,
-          buildShopifyConnectorOptions(store.id, workspaceId),
-        );
-        await connector.updateProduct({
-          externalProductId: target.externalProductId,
-          ...patch,
-        });
-        await untyped(admin)
-          .from("product_external_links")
-          .update({ last_synced_at: nowIso, updated_at: nowIso })
-          .eq("store_id", store.id)
-          .eq("product_id", productId);
+        await publishProductToStore(auth, workspaceId, productId, rule.store_id);
       } catch (err) {
-        console.warn(`[channel-sync] Outbound product edit warning (${store.id}):`, err);
+        if (err instanceof ConflictError) continue;
+        console.warn(
+          `[category-sync] Auto-publish failed for product ${productId} to store ${rule.store_id}:`,
+          err,
+        );
       }
     }
   } catch (err) {
-    console.error("[channel-sync] Outbound product edit failed:", err);
+    console.warn("[category-sync] Could not apply category sync rules:", err);
   }
 }
 

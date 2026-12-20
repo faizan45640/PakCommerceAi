@@ -51,7 +51,10 @@ export function ChannelSyncCard({ workspaceId, productId, onStockChanged }: Chan
   }, [workspaceId, productId]);
 
   React.useEffect(() => {
-    void load();
+    const timer = setTimeout(() => {
+      void load();
+    }, 0);
+    return () => clearTimeout(timer);
   }, [load]);
 
   async function handleToggle(channel: ProductChannelStatus, enabled: boolean) {

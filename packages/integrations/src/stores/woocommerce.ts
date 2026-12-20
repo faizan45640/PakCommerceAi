@@ -7,6 +7,7 @@ import {
   type InventoryUpdateInput,
   type InventoryUpdateResult,
   type NormalizedExternalProduct,
+  type NormalizedExternalVariant,
   type PublishedProductResult,
   type PublishProductInput,
   type StoreConnectionInfo,
@@ -53,6 +54,7 @@ export class WooCommerceStoreConnector implements StoreConnector {
   private readonly storeUrl: string;
   private readonly authHeader: string;
   private readonly fetchImpl: typeof fetch;
+  private currency: string | null = null;
 
   constructor(storeUrl: string, credentials: WooCommerceCredentials, fetchImpl: typeof fetch = fetch) {
     this.storeUrl = storeUrl.replace(/\/+$/, "");
@@ -108,16 +110,91 @@ export class WooCommerceStoreConnector implements StoreConnector {
     return response;
   }
 
+  private async requestJson<T>(
+    method: "POST" | "PUT",
+    path: string,
+    body: unknown,
+    action: string,
+  ): Promise<T> {
+    let response: Response;
+    try {
+      response = await this.fetchImpl(this.endpoint(path), {
+        method,
+        headers: {
+          Authorization: this.authHeader,
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(15_000),
+      });
+    } catch (error) {
+      throw new StoreConnectorError(
+        "Could not reach WooCommerce store.",
+        "unreachable",
+        undefined,
+        { cause: error },
+      );
+    }
+
+    if (response.status === 401 || response.status === 403) {
+      throw new StoreConnectorError(
+        `WooCommerce rejected the ${action} (check Write permission).`,
+        "auth_failed",
+        response.status,
+      );
+    }
+    if (response.status === 429) {
+      throw new StoreConnectorError(
+        "WooCommerce rate limit reached. Try again shortly.",
+        "rate_limited",
+        429,
+      );
+    }
+    if (!response.ok) {
+      throw new StoreConnectorError(
+        `WooCommerce ${action} failed (${response.status}).`,
+        "invalid_response",
+        response.status,
+      );
+    }
+    return (await response.json()) as T;
+  }
+
+  /** Reads the store currency from WooCommerce settings; never assumes PKR. */
+  private async fetchCurrency(): Promise<string> {
+    const response = await this.request(
+      this.endpoint("/settings/general/woocommerce_currency"),
+    );
+    const data = (await response.json()) as { value?: unknown };
+    const currency = typeof data.value === "string" ? data.value.trim().toUpperCase() : "";
+    if (!currency) {
+      throw new StoreConnectorError(
+        "WooCommerce did not report a store currency.",
+        "invalid_response",
+      );
+    }
+    this.currency = currency;
+    return currency;
+  }
+
+  private async resolveCurrency(): Promise<string> {
+    if (this.currency) return this.currency;
+    return this.fetchCurrency();
+  }
+
   async verifyConnection(): Promise<StoreConnectionInfo> {
     // Use a lightweight products read so read-only REST keys pass without system_status privilege.
     await this.request(this.endpoint("/products?per_page=1"));
+    const currency = await this.fetchCurrency();
     const host = new URL(this.storeUrl).hostname;
-    return { storeName: host, currency: "PKR" };
+    return { storeName: host, currency };
   }
 
   async fetchProducts(options?: { limit?: number }): Promise<NormalizedExternalProduct[]> {
     const maxItems = options?.limit ?? 200;
     const perPage = Math.min(50, maxItems);
+    const currency = await this.resolveCurrency();
     const results: NormalizedExternalProduct[] = [];
     let page = 1;
 
@@ -128,7 +205,7 @@ export class WooCommerceStoreConnector implements StoreConnector {
 
       for (const product of items) {
         if (results.length >= maxItems) break;
-        const variants = await this.resolveVariants(product);
+        const variants = await this.resolveVariants(product, currency);
 
         results.push({
           externalId: String(product.id),
@@ -151,33 +228,55 @@ export class WooCommerceStoreConnector implements StoreConnector {
     return results;
   }
 
-  private async resolveVariants(product: WooProduct) {
+  private normalizeVariations(
+    variations: WooVariation[],
+    currency: string,
+  ): NormalizedExternalVariant[] {
+    return variations.map((v) => {
+      const label =
+        (v.attributes ?? [])
+          .map((a) => a.option?.trim())
+          .filter(Boolean)
+          .join(" / ") || `Variant ${v.id}`;
+      const trackInventory = Boolean(v.manage_stock);
+      return {
+        externalId: String(v.id),
+        title: label,
+        sku: v.sku?.trim() || null,
+        priceAmountMinor: parsePriceToMinor(v.price || v.regular_price),
+        compareAtAmountMinor:
+          v.regular_price && v.price && v.regular_price !== v.price
+            ? parsePriceToMinor(v.regular_price)
+            : null,
+        currency,
+        quantityOnHand: trackInventory ? Math.max(0, Number(v.stock_quantity ?? 0)) : null,
+        trackInventory,
+      };
+    });
+  }
+
+  /** Fetches a variable product's variations for webhook-driven stock updates. */
+  async fetchVariants(externalProductId: string): Promise<NormalizedExternalVariant[]> {
+    const currency = await this.resolveCurrency();
+    const response = await this.request(
+      this.endpoint(`/products/${encodeURIComponent(externalProductId)}/variations?per_page=50`),
+    );
+    const variations = (await response.json()) as WooVariation[];
+    return Array.isArray(variations)
+      ? this.normalizeVariations(variations, currency)
+      : [];
+  }
+
+  private async resolveVariants(
+    product: WooProduct,
+    currency: string,
+  ): Promise<NormalizedExternalVariant[]> {
     if (product.type === "variable") {
       try {
         const res = await this.request(this.endpoint(`/products/${product.id}/variations?per_page=50`));
         const variations = (await res.json()) as WooVariation[];
         if (Array.isArray(variations) && variations.length > 0) {
-          return variations.map((v) => {
-            const label =
-              (v.attributes ?? [])
-                .map((a) => a.option?.trim())
-                .filter(Boolean)
-                .join(" / ") || `Variant ${v.id}`;
-            const trackInventory = Boolean(v.manage_stock);
-            return {
-              externalId: String(v.id),
-              title: label,
-              sku: v.sku?.trim() || null,
-              priceAmountMinor: parsePriceToMinor(v.price || v.regular_price),
-              compareAtAmountMinor:
-                v.regular_price && v.price && v.regular_price !== v.price
-                  ? parsePriceToMinor(v.regular_price)
-                  : null,
-              currency: "PKR",
-              quantityOnHand: trackInventory ? Math.max(0, Number(v.stock_quantity ?? 0)) : null,
-              trackInventory,
-            };
-          });
+          return this.normalizeVariations(variations, currency);
         }
       } catch {
         // Fall through to simple default variant if variations cannot be read.
@@ -195,7 +294,7 @@ export class WooCommerceStoreConnector implements StoreConnector {
           product.regular_price && product.sale_price
             ? parsePriceToMinor(product.regular_price)
             : null,
-        currency: "PKR",
+        currency,
         quantityOnHand: trackInventory ? Math.max(0, Number(product.stock_quantity ?? 0)) : null,
         trackInventory,
       },
@@ -209,48 +308,92 @@ export class WooCommerceStoreConnector implements StoreConnector {
       ? `/products/${encodeURIComponent(input.externalProductId)}/variations/${encodeURIComponent(input.externalVariantId)}`
       : `/products/${encodeURIComponent(input.externalProductId)}`;
 
-    const response = await this.fetchImpl(this.endpoint(path), {
-      method: "PUT",
-      headers: {
-        Authorization: this.authHeader,
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
-      body: JSON.stringify({
+    await this.requestJson(
+      "PUT",
+      path,
+      {
         manage_stock: true,
         stock_quantity: Math.max(0, Math.round(input.quantity)),
-      }),
-      signal: AbortSignal.timeout(15_000),
-    });
-
-    if (response.status === 401 || response.status === 403) {
-      throw new StoreConnectorError(
-        "WooCommerce rejected the inventory update (check Write permission).",
-        "auth_failed",
-        response.status,
-      );
-    }
-    if (!response.ok) {
-      throw new StoreConnectorError(
-        `WooCommerce inventory update failed (${response.status}).`,
-        "invalid_response",
-        response.status,
-      );
-    }
+      },
+      "inventory update",
+    );
     return {};
   }
 
+  private wcStatus(status: PublishProductInput["status"]): string {
+    return status === "active" ? "publish" : status === "archived" ? "trash" : "draft";
+  }
+
   async createProduct(input: PublishProductInput): Promise<PublishedProductResult> {
-    const first = input.variants[0];
-    const wcStatus =
-      input.status === "active" ? "publish" : input.status === "archived" ? "trash" : "draft";
-    const body: Record<string, unknown> = {
+    const wcStatus = this.wcStatus(input.status);
+    const shared = {
       name: input.title,
-      type: input.variants.length > 1 ? "variable" : "simple",
       status: wcStatus,
       description: input.description ?? "",
       ...(input.imageUrl ? { images: [{ src: input.imageUrl }] } : {}),
       ...(input.tags.length > 0 ? { tags: input.tags.map((name) => ({ name })) } : {}),
+    };
+
+    if (input.variants.length > 1) {
+      const labels = input.variants.map((v, index) => v.title.trim() || `Option ${index + 1}`);
+      const parent = await this.requestJson<{ id?: number }>(
+        "POST",
+        "/products",
+        {
+          ...shared,
+          type: "variable",
+          attributes: [
+            {
+              name: "Option",
+              position: 0,
+              visible: true,
+              variation: true,
+              options: Array.from(new Set(labels)),
+            },
+          ],
+        },
+        "product publish",
+      );
+      if (!parent.id) {
+        throw new StoreConnectorError("Unexpected WooCommerce publish response.", "invalid_response");
+      }
+
+      const published: PublishedProductResult["variants"] = [];
+      for (let index = 0; index < input.variants.length; index += 1) {
+        const variant = input.variants[index]!;
+        const variation = await this.requestJson<{ id?: number }>(
+          "POST",
+          `/products/${parent.id}/variations`,
+          {
+            regular_price: (variant.priceAmountMinor / 100).toFixed(2),
+            sku: variant.sku ?? undefined,
+            manage_stock: variant.trackInventory,
+            ...(variant.trackInventory && variant.quantityOnHand !== null
+              ? { stock_quantity: Math.max(0, Math.round(variant.quantityOnHand)) }
+              : {}),
+            attributes: [{ name: "Option", option: labels[index] }],
+          },
+          "variation publish",
+        );
+        if (!variation.id) {
+          throw new StoreConnectorError(
+            "Unexpected WooCommerce variation publish response.",
+            "invalid_response",
+          );
+        }
+        published.push({
+          localVariantId: variant.localVariantId,
+          externalVariantId: String(variation.id),
+        });
+      }
+
+      return { externalProductId: String(parent.id), variants: published };
+    }
+
+    const first = input.variants[0];
+    const body: Record<string, unknown> = {
+      ...shared,
+      type: "simple",
       ...(first
         ? {
             regular_price: (first.priceAmountMinor / 100).toFixed(2),
@@ -263,26 +406,12 @@ export class WooCommerceStoreConnector implements StoreConnector {
         : {}),
     };
 
-    const res = await this.fetchImpl(this.endpoint("/products"), {
-      method: "POST",
-      headers: {
-        Authorization: this.authHeader,
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(15_000),
-    });
-
-    if (!res.ok) {
-      throw new StoreConnectorError(
-        `WooCommerce product publish failed (${res.status}).`,
-        res.status === 401 || res.status === 403 ? "auth_failed" : "invalid_response",
-        res.status,
-      );
-    }
-
-    const data = (await res.json()) as { id?: number };
+    const data = await this.requestJson<{ id?: number }>(
+      "POST",
+      "/products",
+      body,
+      "product publish",
+    );
     if (!data.id) {
       throw new StoreConnectorError("Unexpected WooCommerce publish response.", "invalid_response");
     }
@@ -300,36 +429,39 @@ export class WooCommerceStoreConnector implements StoreConnector {
     const patch: Record<string, unknown> = {};
     if (input.title !== undefined) patch.name = input.title;
     if (input.description !== undefined) patch.description = input.description ?? "";
-    if (input.status !== undefined) {
-      patch.status =
-        input.status === "active" ? "publish" : input.status === "archived" ? "trash" : "draft";
-    }
-    const firstVar = input.variants?.[0];
-    if (firstVar?.priceAmountMinor !== undefined) {
-      patch.regular_price = (firstVar.priceAmountMinor / 100).toFixed(2);
-    }
-    if (firstVar?.sku !== undefined) {
-      patch.sku = firstVar.sku ?? "";
+    if (input.status !== undefined) patch.status = this.wcStatus(input.status);
+    if (input.tags !== undefined) patch.tags = input.tags.map((name) => ({ name }));
+
+    for (const variant of input.variants ?? []) {
+      const isVariation = variant.externalVariantId !== input.externalProductId;
+      if (isVariation) {
+        const variationPatch: Record<string, unknown> = {};
+        if (variant.priceAmountMinor !== undefined) {
+          variationPatch.regular_price = (variant.priceAmountMinor / 100).toFixed(2);
+        }
+        if (variant.sku !== undefined) variationPatch.sku = variant.sku ?? "";
+        if (Object.keys(variationPatch).length > 0) {
+          await this.requestJson(
+            "PUT",
+            `/products/${encodeURIComponent(input.externalProductId)}/variations/${encodeURIComponent(variant.externalVariantId)}`,
+            variationPatch,
+            "variation update",
+          );
+        }
+      } else {
+        if (variant.priceAmountMinor !== undefined) {
+          patch.regular_price = (variant.priceAmountMinor / 100).toFixed(2);
+        }
+        if (variant.sku !== undefined) patch.sku = variant.sku ?? "";
+      }
     }
 
-    const res = await this.fetchImpl(
-      this.endpoint(`/products/${encodeURIComponent(input.externalProductId)}`),
-      {
-        method: "PUT",
-        headers: {
-          Authorization: this.authHeader,
-          "Content-Type": "application/json",
-          Accept: "application/json",
-        },
-        body: JSON.stringify(patch),
-        signal: AbortSignal.timeout(15_000),
-      },
-    );
-    if (!res.ok) {
-      throw new StoreConnectorError(
-        `WooCommerce product update failed (${res.status}).`,
-        res.status === 401 || res.status === 403 ? "auth_failed" : "invalid_response",
-        res.status,
+    if (Object.keys(patch).length > 0) {
+      await this.requestJson(
+        "PUT",
+        `/products/${encodeURIComponent(input.externalProductId)}`,
+        patch,
+        "product update",
       );
     }
   }

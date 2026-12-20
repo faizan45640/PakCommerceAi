@@ -5,8 +5,6 @@ import {
   buildCredentialHint,
   buildWooCommerceAuthorizeUrl,
   createStoreConnector,
-  encryptSecretText,
-  encryptStoreCredentials,
   normalizeHttpsStoreUrl,
   registerWooCommerceWebhooks,
   WOOCOMMERCE_REQUIRED_WEBHOOK_TOPICS,
@@ -18,6 +16,13 @@ import { NotFoundError, ValidationError } from "../lib/http-errors.js";
 import { createApiSupabaseAdminClient } from "../lib/supabase.js";
 import type { SellerContext } from "../middleware/seller-context.js";
 import { enqueueStoreSync } from "../queue/store-sync-queue.js";
+import {
+  createStoreCredentialsSecret,
+  createVaultSecret,
+  deleteVaultSecret,
+  updateStoreCredentialsSecret,
+  updateVaultSecret,
+} from "./credential-vault.js";
 import { resolveApiPublicUrl, resolveWebAppUrl } from "./shopify-oauth-service.js";
 import { syncStoreProductsByService } from "./store-service.js";
 
@@ -99,7 +104,7 @@ interface WooOAuthStateRow {
  * Security & alignment (UC-01, FR-12, DD-14, SEC-03):
  * 1. Atomically consumes single-use `user_id` nonce bound to workspace + seller + store_url.
  * 2. Verifies the generated keys against the live store and enforces PKR-only currency guard.
- * 3. Encrypts `consumer_key` / `consumer_secret` with AES-256-GCM before persisting.
+ * 3. Stores `consumer_key` / `consumer_secret` in Supabase Vault and persists only secret references.
  * 4. Registers webhooks (best-effort) and runs initial product/variant import (with image_url).
  */
 export async function completeWooCommerceOAuthCallback(
@@ -155,11 +160,43 @@ export async function completeWooCommerceOAuthCallback(
     );
   }
 
-  const credentialsEnc = encryptStoreCredentials(payload);
   const credentialHint = buildCredentialHint(payload);
   const storeName = info.storeName || new URL(verified.store_url).hostname;
   const webhookSecret = randomBytes(24).toString("hex");
-  const webhookSecretEnc = encryptSecretText(webhookSecret);
+  const credentialsSecretName = `store:${verified.workspace_id}:woocommerce:${verified.store_url}:credentials`;
+  const webhookSecretName = `store:${verified.workspace_id}:woocommerce:${verified.store_url}:webhook`;
+
+  const { data: existingStore, error: existingErr } = await untyped(admin)
+    .from("connected_stores")
+    .select("id, credentials_secret_id, webhook_secret_id")
+    .eq("workspace_id", verified.workspace_id)
+    .eq("provider", "woocommerce")
+    .eq("store_url", verified.store_url)
+    .maybeSingle();
+  if (existingErr) throw new Error(existingErr.message, { cause: existingErr });
+  const existing = existingStore as {
+    credentials_secret_id: string | null;
+    webhook_secret_id: string | null;
+  } | null;
+
+  let credentialsSecretId: string;
+  const createdSecretIds: string[] = [];
+  if (existing?.credentials_secret_id) {
+    credentialsSecretId = existing.credentials_secret_id;
+    await updateStoreCredentialsSecret(credentialsSecretId, payload, credentialsSecretName);
+  } else {
+    credentialsSecretId = await createStoreCredentialsSecret(payload, credentialsSecretName);
+    createdSecretIds.push(credentialsSecretId);
+  }
+
+  let webhookSecretId: string;
+  if (existing?.webhook_secret_id) {
+    webhookSecretId = existing.webhook_secret_id;
+    await updateVaultSecret(webhookSecretId, webhookSecret, webhookSecretName);
+  } else {
+    webhookSecretId = await createVaultSecret(webhookSecret, webhookSecretName);
+    createdSecretIds.push(webhookSecretId);
+  }
 
   const { data: savedStore, error: upsertErr } = await untyped(admin)
     .from("connected_stores")
@@ -171,9 +208,9 @@ export async function completeWooCommerceOAuthCallback(
         name: storeName,
         store_url: verified.store_url,
         status: "connected",
-        credentials_enc: credentialsEnc,
+        credentials_secret_id: credentialsSecretId,
         credential_hint: credentialHint,
-        webhook_secret_enc: webhookSecretEnc,
+        webhook_secret_id: webhookSecretId,
         last_sync_error: null,
         updated_at: nowIso,
       },
@@ -182,7 +219,10 @@ export async function completeWooCommerceOAuthCallback(
     .select("id")
     .single();
 
-  if (upsertErr) throw new Error(upsertErr.message, { cause: upsertErr });
+  if (upsertErr) {
+    await Promise.all(createdSecretIds.map((id) => deleteVaultSecret(id).catch(() => undefined)));
+    throw new Error(upsertErr.message, { cause: upsertErr });
+  }
   const storeId = (savedStore as { id: string }).id;
 
   // Register webhooks best-effort when running on HTTPS.

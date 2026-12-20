@@ -3,53 +3,11 @@ import express, { Router } from "express";
 
 import { createApiSupabaseAdminClient } from "../lib/supabase.js";
 import { importExternalOrder, mapShopifyOrderPayload } from "./external-order-import.js";
+import { applyInboundStoreStock } from "./store-inbound.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function untyped(client: unknown): any {
   return client;
-}
-
-async function applyVariantStockUpdate(params: {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  admin: any;
-  workspaceId: string;
-  sellerId: string;
-  productId: string;
-  variantId: string;
-  nextQty: number;
-  note: string;
-}): Promise<void> {
-  const safeNext = Math.max(0, Math.round(params.nextQty));
-  const { data: current } = await params.admin
-    .from("product_variants")
-    .select("quantity_on_hand, track_inventory")
-    .eq("id", params.variantId)
-    .eq("workspace_id", params.workspaceId)
-    .maybeSingle();
-
-  if (!current) return;
-  const beforeQty =
-    typeof current.quantity_on_hand === "number" ? current.quantity_on_hand : 0;
-
-  await params.admin
-    .from("product_variants")
-    .update({ quantity_on_hand: safeNext, track_inventory: true })
-    .eq("id", params.variantId)
-    .eq("workspace_id", params.workspaceId);
-
-  if (beforeQty !== safeNext) {
-    await params.admin.from("stock_movements").insert({
-      workspace_id: params.workspaceId,
-      seller_id: params.sellerId,
-      product_id: params.productId,
-      variant_id: params.variantId,
-      reason: "correction",
-      quantity_delta: safeNext - beforeQty,
-      before_quantity_on_hand: beforeQty,
-      after_quantity_on_hand: safeNext,
-      note: params.note,
-    });
-  }
 }
 
 /**
@@ -165,51 +123,33 @@ export function createShopifyWebhookRouter(): Router {
                 sync_enabled: boolean;
               }>) {
                 if (!link.sync_enabled) continue;
-                const { data: curVar } = await untyped(admin)
-                  .from("product_variants")
-                  .select("quantity_on_hand")
-                  .eq("id", link.variant_id)
-                  .maybeSingle();
-                const centralQty =
-                  typeof curVar?.quantity_on_hand === "number" ? curVar.quantity_on_hand : null;
-
-                // Flag stock conflict if store stock diverges from PakCommerce stock.
-                if (centralQty !== null && centralQty !== Math.max(0, Math.round(payload.available))) {
-                  await untyped(admin)
-                    .from("product_external_links")
-                    .update({
-                      conflict_external_qty: Math.max(0, Math.round(payload.available)),
-                      conflict_detected_at: nowIso,
-                      ...(locationId ? { external_location_id: locationId } : {}),
-                      updated_at: nowIso,
-                    })
-                    .eq("id", link.id);
-                } else {
-                  await untyped(admin)
-                    .from("product_external_links")
-                    .update({
-                      conflict_external_qty: null,
-                      conflict_detected_at: null,
-                      ...(locationId ? { external_location_id: locationId } : {}),
-                      last_synced_at: nowIso,
-                      updated_at: nowIso,
-                    })
-                    .eq("id", link.id);
-                }
+                await applyInboundStoreStock({
+                  linkId: link.id,
+                  storeId: store.id,
+                  workspaceId: store.workspace_id,
+                  sellerId: store.seller_id,
+                  productId: link.product_id,
+                  variantId: link.variant_id,
+                  storeQty: payload.available,
+                  note: "Stock updated on Shopify",
+                  externalLocationId: locationId,
+                });
               }
             } else if (topic === "products/update" && payload.id !== undefined) {
               const extProductId = String(payload.id);
               const { data: links } = await untyped(admin)
                 .from("product_external_links")
-                .select("product_id, variant_id, external_variant_id")
+                .select("id, product_id, variant_id, external_variant_id, sync_enabled")
                 .eq("store_id", store.id)
                 .eq("external_product_id", extProductId);
 
-              const linkList = (links ?? []) as Array<{
+              const linkList = ((links ?? []) as Array<{
+                id: string;
                 product_id: string;
                 variant_id: string;
                 external_variant_id: string;
-              }>;
+                sync_enabled: boolean;
+              }>).filter((link) => link.sync_enabled);
               if (linkList.length === 0) continue;
 
               const productId = linkList[0]!.product_id;
@@ -232,13 +172,14 @@ export function createShopifyWebhookRouter(): Router {
                 ? (payload.variants as Array<Record<string, unknown>>)
                 : [];
               const linkByExtVariant = new Map(
-                linkList.map((l) => [l.external_variant_id, l.variant_id]),
+                linkList.map((l) => [l.external_variant_id, l]),
               );
 
               for (const v of variants) {
                 if (v.id === undefined) continue;
-                const variantId = linkByExtVariant.get(String(v.id));
-                if (!variantId) continue;
+                const link = linkByExtVariant.get(String(v.id));
+                if (!link) continue;
+                const variantId = link.variant_id;
 
                 const updatePatch: Record<string, unknown> = {};
                 if (typeof v.title === "string" && v.title.trim()) updatePatch.title = v.title.trim();
@@ -255,13 +196,14 @@ export function createShopifyWebhookRouter(): Router {
                 }
 
                 if (v.inventory_management === "shopify" && typeof v.inventory_quantity === "number") {
-                  await applyVariantStockUpdate({
-                    admin: untyped(admin),
+                  await applyInboundStoreStock({
+                    linkId: link.id,
+                    storeId: store.id,
                     workspaceId: store.workspace_id,
                     sellerId: store.seller_id,
                     productId,
                     variantId,
-                    nextQty: v.inventory_quantity,
+                    storeQty: v.inventory_quantity,
                     note: "Product updated on Shopify",
                   });
                 }
@@ -275,8 +217,7 @@ export function createShopifyWebhookRouter(): Router {
                     last_synced_at: nowIso,
                     updated_at: nowIso,
                   })
-                  .eq("store_id", store.id)
-                  .eq("variant_id", variantId);
+                  .eq("id", link.id);
               }
             }
           }

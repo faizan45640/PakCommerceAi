@@ -76,13 +76,6 @@ export async function importExternalOrder(
     return { imported: false, orderId: existing.order_id as string };
   }
 
-  // Always bump the store's counter even if items aren't linked yet.
-  const nowIso = new Date().toISOString();
-  await untyped(admin)
-    .from("connected_stores")
-    .update({ order_count: (input.store.order_count ?? 0) + 1, updated_at: nowIso })
-    .eq("id", input.store.id);
-
   // Match external line items to local product_variants via product_external_links.
   const extVariantIds = input.items
     .map((item) => item.externalVariantId)
@@ -151,7 +144,7 @@ export async function importExternalOrder(
       seller_id: input.store.seller_id,
       status: "draft",
       channel: input.channel,
-      created_via: "manual",
+      created_via: "store_webhook",
       payment_method: input.paymentMethod,
       customer_name: cleanName(input.customerName),
       customer_phone: cleanPhone(input.customerPhone),
@@ -200,6 +193,12 @@ export async function importExternalOrder(
     to_status: "draft",
     note: `Imported from ${input.channel === "shopify" ? "Shopify" : "WooCommerce"} (${refLabel})`,
   });
+
+  // Only count orders that were actually imported (matched at least one linked line item).
+  await untyped(admin)
+    .from("connected_stores")
+    .update({ order_count: (input.store.order_count ?? 0) + 1, updated_at: new Date().toISOString() })
+    .eq("id", input.store.id);
 
   return { imported: true, orderId };
 }

@@ -206,10 +206,10 @@ export function InventoryDashboard() {
 
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
             <div className="xl:col-span-6">
-              <SyncRules />
+              <SyncRules workspaceId={data.workspaceId} stores={data.stores} />
             </div>
             <div className="xl:col-span-6">
-              <PartnerAccessLog />
+              <PartnerAccessLog workspaceId={data.workspaceId} stores={data.stores} />
             </div>
           </div>
         </>

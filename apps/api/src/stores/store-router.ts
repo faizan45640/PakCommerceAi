@@ -31,6 +31,11 @@ import {
   upsertCategorySyncRule,
 } from "./channel-control-service.js";
 import {
+  getPartnerCatalog,
+  importPartnerProduct,
+  listPartnerAccessLog,
+} from "./partner-service.js";
+import {
   createSyncGroup,
   deleteSyncGroup,
   listProductStoreLinks,
@@ -309,6 +314,45 @@ storeRouter.post("/partner-shares/:shareId/revoke", async (request, response, ne
     const { workspaceId } = parseOrThrow(workspaceQuerySchema, request.query, "partner share query");
     await revokePartnerShare(auth, workspaceId, shareId);
     response.json({ data: { ok: true } });
+  } catch (error) {
+    next(error);
+  }
+});
+
+storeRouter.get("/partner-catalog", async (request, response, next) => {
+  try {
+    const auth = sellerContext(request);
+    const { workspaceId } = parseOrThrow(workspaceQuerySchema, request.query, "partner catalog query");
+    response.json({ data: await getPartnerCatalog(auth, workspaceId) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+storeRouter.post("/partner-catalog/import", async (request, response, next) => {
+  try {
+    const auth = sellerContext(request);
+    const input = parseOrThrow(
+      z.object({
+        workspaceId: z.uuid(),
+        shareId: z.uuid(),
+        productId: z.uuid(),
+        storeId: z.uuid().optional(),
+      }),
+      request.body,
+      "partner import input",
+    );
+    response.status(201).json({ data: await importPartnerProduct(auth, input) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+storeRouter.get("/partner-access-log", async (request, response, next) => {
+  try {
+    const auth = sellerContext(request);
+    const { workspaceId } = parseOrThrow(workspaceQuerySchema, request.query, "partner access log query");
+    response.json({ data: await listPartnerAccessLog(auth, workspaceId) });
   } catch (error) {
     next(error);
   }

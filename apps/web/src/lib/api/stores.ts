@@ -292,3 +292,74 @@ export async function revokePartnerShareApi(workspaceId: string, shareId: string
     { method: "POST" },
   );
 }
+
+export interface PartnerCatalogProduct {
+  id: string;
+  title: string;
+  description: string | null;
+  status: "active" | "draft" | "archived";
+  tags: string[];
+  imageUrl: string | null;
+  linkedPartnerProductId: string | null;
+  variants: Array<{
+    id: string;
+    title: string;
+    sku: string | null;
+    priceAmountMinor: number;
+    compareAtPriceAmountMinor: number | null;
+    quantityOnHand: number | null;
+    trackInventory: boolean;
+  }>;
+}
+
+export interface PartnerCatalogShare {
+  shareId: string;
+  ownerWorkspaceId: string;
+  permission: "view_only" | "auto_sync";
+  productId: string | null;
+  categoryId: string | null;
+  products: PartnerCatalogProduct[];
+}
+
+export async function fetchPartnerCatalog(workspaceId: string): Promise<PartnerCatalogShare[]> {
+  const query = new URLSearchParams({ workspaceId }).toString();
+  const response = await apiFetch<ApiDataResponse<PartnerCatalogShare[]>>(
+    `/api/v1/stores/partner-catalog?${query}`,
+  );
+  return response.data;
+}
+
+export async function importPartnerProductApi(input: {
+  workspaceId: string;
+  shareId: string;
+  productId: string;
+  storeId?: string;
+}): Promise<{ partnerProductId: string; created: boolean; publishedStoreId: string | null }> {
+  const response = await apiFetch<
+    ApiDataResponse<{ partnerProductId: string; created: boolean; publishedStoreId: string | null }>
+  >("/api/v1/stores/partner-catalog/import", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+  return response.data;
+}
+
+export interface PartnerAccessLogEntry {
+  id: string;
+  share_id: string;
+  owner_workspace_id: string;
+  partner_workspace_id: string;
+  partner_seller_id: string;
+  partner_email: string;
+  action: "view_catalog" | "import_product" | "publish_product";
+  product_id: string | null;
+  created_at: string;
+}
+
+export async function fetchPartnerAccessLog(workspaceId: string): Promise<PartnerAccessLogEntry[]> {
+  const query = new URLSearchParams({ workspaceId }).toString();
+  const response = await apiFetch<ApiDataResponse<PartnerAccessLogEntry[]>>(
+    `/api/v1/stores/partner-access-log?${query}`,
+  );
+  return response.data;
+}

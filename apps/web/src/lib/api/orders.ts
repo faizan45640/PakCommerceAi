@@ -10,7 +10,7 @@ import type { ApiDataResponse, ApiListResponse } from "@pakcommerce/shared/api";
 import { apiFetch } from "./api-client";
 
 // TODO(shared): replace with @pakcommerce/shared once T-086 lands.
-export type OrderCreatedVia = "manual" | "copilot" | "whatsapp_ai";
+export type OrderCreatedVia = "manual" | "copilot" | "whatsapp_ai" | "store_webhook";
 
 /** AI-order fields the API adds to list items and detail. */
 export interface OrderAiFields {

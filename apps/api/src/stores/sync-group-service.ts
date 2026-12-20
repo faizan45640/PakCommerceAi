@@ -3,16 +3,10 @@ import type {
   SyncGroup,
   SyncGroupPushResult,
 } from "@pakcommerce/shared";
-import {
-  createStoreConnector,
-  decryptStoreCredentials,
-  type StoreCredentials,
-} from "@pakcommerce/integrations/stores";
-
 import { NotFoundError } from "../lib/http-errors.js";
 import { createApiSupabaseAdminClient } from "../lib/supabase.js";
 import type { SellerContext } from "../middleware/seller-context.js";
-import { buildShopifyConnectorOptions } from "./store-service.js";
+import { pushStockToStores } from "./outbound-sync.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function untyped(client: unknown): any {
@@ -176,123 +170,11 @@ async function pushVariantsToStores(
   variantIds: string[],
   storeIds?: string[],
 ): Promise<{ updated: number; skipped: number; failed: number; errors: string[] }> {
-  if (variantIds.length === 0) return { updated: 0, skipped: 0, failed: 0, errors: [] };
-
-  const admin = createApiSupabaseAdminClient();
-  const { data: variants } = await untyped(admin)
-    .from("product_variants")
-    .select("id, title, track_inventory, quantity_on_hand")
-    .eq("workspace_id", workspaceId)
-    .in("id", variantIds);
-
-  const variantById = new Map<
-    string,
-    { id: string; title: string; track_inventory: boolean; quantity_on_hand: number | null }
-  >();
-  for (const row of (variants ?? []) as Array<{
-    id: string;
-    title: string;
-    track_inventory: boolean;
-    quantity_on_hand: number | null;
-  }>) {
-    variantById.set(row.id, row);
-  }
-
-  let linkQuery = untyped(admin)
-    .from("product_external_links")
-    .select(
-      "store_id, variant_id, external_product_id, external_variant_id, external_inventory_item_id, external_location_id",
-    )
-    .eq("workspace_id", workspaceId)
-    .in("variant_id", variantIds);
-  if (storeIds && storeIds.length > 0) {
-    linkQuery = linkQuery.in("store_id", storeIds);
-  }
-
-  const { data: links } = await linkQuery;
-  const linkRows = (links ?? []) as Array<{
-    store_id: string;
-    variant_id: string;
-    external_product_id: string;
-    external_variant_id: string;
-    external_inventory_item_id: string | null;
-    external_location_id: string | null;
-  }>;
-
-  if (linkRows.length === 0) {
-    return { updated: 0, skipped: variantIds.length, failed: 0, errors: [] };
-  }
-
-  const targetStoreIds = [...new Set(linkRows.map((l) => l.store_id))];
-  const { data: stores } = await untyped(admin)
-    .from("connected_stores")
-    .select("id, name, store_url, provider, credentials_enc")
-    .eq("workspace_id", workspaceId)
-    .in("id", targetStoreIds);
-
-  const storeById = new Map<
-    string,
-    { id: string; name: string; store_url: string; provider: string; credentials_enc: string }
-  >();
-  for (const s of (stores ?? []) as Array<{
-    id: string;
-    name: string;
-    store_url: string;
-    provider: string;
-    credentials_enc: string;
-  }>) {
-    storeById.set(s.id, s);
-  }
-
-  let updated = 0;
-  let skipped = 0;
-  let failed = 0;
-  const errors: string[] = [];
-  const nowIso = new Date().toISOString();
-
-  for (const link of linkRows) {
-    const variant = variantById.get(link.variant_id);
-    const store = storeById.get(link.store_id);
-    if (!variant || !store || !variant.track_inventory || variant.quantity_on_hand === null) {
-      skipped += 1;
-      continue;
-    }
-
-    try {
-      const payload: StoreCredentials = decryptStoreCredentials(store.credentials_enc);
-      const connector = createStoreConnector(
-        store.store_url,
-        payload,
-        fetch,
-        buildShopifyConnectorOptions(store.id, workspaceId),
-      );
-      const result = await connector.updateInventory({
-        externalProductId: link.external_product_id,
-        externalVariantId: link.external_variant_id,
-        externalInventoryItemId: link.external_inventory_item_id,
-        externalLocationId: link.external_location_id,
-        quantity: variant.quantity_on_hand,
-      });
-
-      await untyped(admin)
-        .from("product_external_links")
-        .update({
-          ...(result.externalLocationId ? { external_location_id: result.externalLocationId } : {}),
-          last_synced_at: nowIso,
-          updated_at: nowIso,
-        })
-        .eq("store_id", store.id)
-        .eq("variant_id", variant.id);
-
-      updated += 1;
-    } catch (error) {
-      failed += 1;
-      const msg = error instanceof Error ? error.message : "Could not update stock.";
-      errors.push(`${store.name} (${variant.title}): ${msg}`);
-    }
-  }
-
-  return { updated, skipped, failed, errors };
+  return pushStockToStores({
+    workspaceId,
+    variantIds,
+    ...(storeIds && storeIds.length > 0 ? { storeIds } : {}),
+  });
 }
 
 export async function pushSyncGroupInventory(
