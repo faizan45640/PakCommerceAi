@@ -10,6 +10,7 @@ import {
   approvalExecutionSchema,
   approvalSearchQuerySchema,
   approvalDiff,
+  changedProductFields,
   approvalEntityOf,
   approvalExpiresAt,
   approvalRequestSchema,
@@ -422,9 +423,14 @@ describe("Rafiq's price and product edits (FR-08, FR-18)", () => {
         changes: { tags: ["eid", "lawn"], description: "Soft lawn" },
       } as ApprovalAction),
     ).toEqual([
-      { field: "Lawn kurta tags", before: "(none)", after: "eid, lawn" },
       { field: "Lawn kurta description", before: "(empty)", after: "Soft lawn" },
+      { field: "Lawn kurta tags", before: "(none)", after: "eid, lawn" },
     ]);
+  });
+
+  it("lists changed product fields in a fixed order, whatever order the stored jsonb has", () => {
+    expect(changedProductFields({ tags: ["eid"], status: "draft", title: "Kurta" })).toEqual(["title", "status", "tags"]);
+    expect(changedProductFields({ description: null })).toEqual(["description"]);
   });
 
   it("formats rupees with grouping and paisa", () => {

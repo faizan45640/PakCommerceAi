@@ -524,6 +524,18 @@ export function formatRupees(amountMinor: number): string {
   return `${sign}Rs ${grouped}${paisa === 0 ? "" : `.${String(paisa).padStart(2, "0")}`}`;
 }
 
+/**
+ * The product fields an edit can change, in the order they are shown. The
+ * stored action is jsonb, which does not keep key order, so never rely on it.
+ */
+export const PRODUCT_DETAIL_FIELDS = ["title", "description", "status", "tags"] as const;
+export type ProductDetailField = (typeof PRODUCT_DETAIL_FIELDS)[number];
+
+/** The fields a product edit changes, always in `PRODUCT_DETAIL_FIELDS` order. */
+export function changedProductFields(changes: z.infer<typeof productDetailsFieldsSchema>): ProductDetailField[] {
+  return PRODUCT_DETAIL_FIELDS.filter((field) => field in changes);
+}
+
 const PRODUCT_FIELD_LABELS = {
   title: "Title",
   description: "Description",
@@ -582,7 +594,7 @@ export function approvalDiff(action: ApprovalAction): ApprovalDiffLine[] {
       return lines;
     }
     case "product.update_product":
-      return (Object.keys(action.changes) as (keyof typeof PRODUCT_FIELD_LABELS)[]).map((field) => ({
+      return changedProductFields(action.changes).map((field) => ({
         field: `${action.productTitle} ${PRODUCT_FIELD_LABELS[field].toLowerCase()}`,
         before: showProductField(action.current[field]),
         after: showProductField(action.changes[field]),
