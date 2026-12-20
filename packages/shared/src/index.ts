@@ -1,4 +1,5 @@
 export * from "./api/index.js";
+export * from "./approvals/index.js";
 export * from "./categories/index.js";
 export * from "./conversations/index.js";
 export * from "./customers/index.js";
