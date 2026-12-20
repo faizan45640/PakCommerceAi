@@ -42,7 +42,7 @@ describe("conflictCopy", () => {
   it("says keeping the store's number also updates the other stores", () => {
     const keepStore = conflictCopy(conflict).choices[1];
     expect(keepStore?.confirmTitle).toBe("Set PakCommerce to 5?");
-    expect(keepStore?.confirmBody).toContain("Every other store that lists this item will also be set to 5.");
+    expect(keepStore?.confirmBody).toContain("Every other store that gets automatic stock updates for this item will also be set to 5.");
   });
 
   it("is honest that an uncounted item sends 0 to the store", () => {

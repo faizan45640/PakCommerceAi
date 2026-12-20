@@ -77,7 +77,7 @@ describe("stockSentMessage", () => {
 
   it("explains when there was nowhere to send", () => {
     expect(stockSentMessage({ updated: 0, failed: 0, errors: [] }, "My Shopify")).toEqual({
-      text: "Nothing was sent. It isn't listed on My Shopify yet.",
+      text: "Nothing was sent: it isn't listed on My Shopify, or stock updates there are paused.",
       tone: "info",
     });
   });

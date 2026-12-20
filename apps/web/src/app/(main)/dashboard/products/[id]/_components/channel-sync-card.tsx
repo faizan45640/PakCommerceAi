@@ -201,12 +201,14 @@ export function ChannelSyncCard({ workspaceId, productId, onStockChanged }: Chan
                     <div className="flex flex-wrap items-center justify-end gap-2">
                       {hasConflict ? (
                         <span className="text-[11px] text-muted-foreground">Settle the conflict above first.</span>
+                      ) : !channel.syncEnabled ? (
+                        <span className="text-[11px] text-muted-foreground">Turn on auto stock updates to send stock.</span>
                       ) : null}
                       <Button
                         size="sm"
                         variant="outline"
                         className="h-7 gap-1 text-xs"
-                        disabled={busy || hasConflict}
+                        disabled={busy || hasConflict || !channel.syncEnabled}
                         title={`Sends PakCommerce's current stock to ${channel.storeName}`}
                         onClick={() => void handleSendStock(channel)}
                       >

@@ -90,7 +90,7 @@ export function conflictCopy(conflict: StockConflict): ConflictCopy {
       tracked
         ? `PakCommerce will change from ${central} to ${external} for ${itemName}.`
         : `PakCommerce will start counting stock for ${itemName} at ${external}.`,
-      `Every other store that lists this item will also be set to ${external}.`,
+      `Every other store that gets automatic stock updates for this item will also be set to ${external}.`,
       "Orders already placed don't change.",
     ],
     confirmLabel: `Yes, use ${external}`,

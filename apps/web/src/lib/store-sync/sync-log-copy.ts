@@ -92,7 +92,7 @@ export function stockSentMessage(
   }
   if (result.updated === 0) {
     return {
-      text: `Nothing was sent. ${target ? `It isn't listed on ${target} yet.` : "It isn't listed on a connected store yet."}`,
+      text: `Nothing was sent: it isn't listed on ${target ?? "a connected store"}, or stock updates there are paused.`,
       tone: "info",
     };
   }
