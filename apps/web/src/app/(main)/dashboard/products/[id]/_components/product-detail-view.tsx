@@ -34,6 +34,8 @@ import {
 import { fetchProductById } from "@/lib/api/products";
 import { formatPkr } from "@/lib/currency";
 
+import { ChannelSyncCard } from "./channel-sync-card";
+
 import { ProductArchiveDialog } from "../../_components/product-archive-dialog";
 import { ProductStudio } from "../../_components/product-studio";
 
@@ -468,87 +470,12 @@ export function ProductDetailView({ id }: ProductDetailViewProps) {
 
         {/* Right Section (4 cols): Multi-Store Sync & System Info */}
         <div className="xl:col-span-4 flex flex-col gap-6">
-          {/* Multi-Store Channels Card */}
-          <Card className="border-primary/20 bg-card">
-            <CardHeader className="pb-3">
-              <div className="flex items-center gap-2 text-primary">
-                <Sparkles className="size-4" />
-                <CardTitle className="text-base font-semibold">Store Sync Channels</CardTitle>
-              </div>
-              <CardDescription className="text-xs">
-                Future multi-store connectivity status for this item.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3.5">
-              {/* Central Catalog */}
-              <div className="flex items-center justify-between rounded-lg border p-2.5 bg-background">
-                <div className="flex items-center gap-2.5">
-                  <div className="flex size-7 items-center justify-center rounded-md bg-green-500/10 text-green-700 dark:text-green-300">
-                    <CheckCircle2 className="size-4" />
-                  </div>
-                  <div>
-                    <p className="font-medium text-xs">PakCommerce Central</p>
-                    <p className="text-[11px] text-muted-foreground">Master inventory ledger</p>
-                  </div>
-                </div>
-                <Badge variant="outline" className="text-[11px] text-green-700 bg-green-500/10 border-transparent">
-                  Source of Truth
-                </Badge>
-              </div>
-
-              {/* Shopify Channel */}
-              <div className="flex items-center justify-between rounded-lg border p-2.5 bg-background">
-                <div className="flex items-center gap-2.5">
-                  <div className="flex size-7 items-center justify-center rounded-md bg-muted text-muted-foreground">
-                    <ShoppingBag className="size-4" />
-                  </div>
-                  <div>
-                    <p className="font-medium text-xs">Shopify Store</p>
-                    <p className="text-[11px] text-muted-foreground">Automatic SKU sync</p>
-                  </div>
-                </div>
-                <Badge variant="outline" className="text-[11px] border-dashed text-muted-foreground font-normal">
-                  Ready to Sync
-                </Badge>
-              </div>
-
-              {/* WooCommerce Channel */}
-              <div className="flex items-center justify-between rounded-lg border p-2.5 bg-background">
-                <div className="flex items-center gap-2.5">
-                  <div className="flex size-7 items-center justify-center rounded-md bg-muted text-muted-foreground">
-                    <Package className="size-4" />
-                  </div>
-                  <div>
-                    <p className="font-medium text-xs">WooCommerce</p>
-                    <p className="text-[11px] text-muted-foreground">Inventory sync</p>
-                  </div>
-                </div>
-                <Badge variant="outline" className="text-[11px] border-dashed text-muted-foreground font-normal">
-                  Ready to Sync
-                </Badge>
-              </div>
-
-              {/* WhatsApp Sales Agent */}
-              <div className="flex items-center justify-between rounded-lg border p-2.5 bg-background">
-                <div className="flex items-center gap-2.5">
-                  <div className="flex size-7 items-center justify-center rounded-md bg-blue-500/10 text-blue-700 dark:text-blue-300">
-                    <Sparkles className="size-4" />
-                  </div>
-                  <div>
-                    <p className="font-medium text-xs">WhatsApp AI Agent</p>
-                    <p className="text-[11px] text-muted-foreground">Conversational sales</p>
-                  </div>
-                </div>
-                <Badge variant="outline" className="text-[11px] text-blue-700 bg-blue-500/10 border-transparent">
-                  In Catalog
-                </Badge>
-              </div>
-
-              <div className="rounded-lg bg-muted/40 p-2.5 text-[11px] text-muted-foreground leading-normal">
-                When you connect your stores in <strong>Settings → Integrations</strong>, this catalog product will automatically propagate to external channels with real-time stock sync.
-              </div>
-            </CardContent>
-          </Card>
+          {/* Real Multi-Store Channel Sync Card */}
+          <ChannelSyncCard
+            workspaceId={product.workspaceId}
+            productId={product.id}
+            onStockChanged={() => void reloadProduct()}
+          />
 
           {/* Audit & Timestamps Card */}
           <Card>

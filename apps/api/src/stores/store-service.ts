@@ -433,7 +433,7 @@ async function upsertExternalProduct(
           title: ext.title,
           sku: ext.sku,
           price_amount_minor: ext.priceAmountMinor,
-          compare_at_amount_minor: ext.compareAtAmountMinor,
+          compare_at_price_amount_minor: ext.compareAtAmountMinor,
           track_inventory: ext.trackInventory,
           quantity_on_hand: nextQty,
         })
@@ -467,6 +467,51 @@ async function upsertExternalProduct(
 
     await upsertPrimaryProductImage(untyped(auth.db), store, auth.sellerId, productId, product);
     return "updated";
+  }
+
+  // Automatic SKU Linking Across Stores: if a variant SKU already exists in this workspace,
+  // link this external store listing to that central product instead of creating a duplicate.
+  const skus = product.variants
+    .map((v) => v.sku?.trim() || "")
+    .filter((s) => s.length >= 2);
+  if (skus.length > 0) {
+    const { data: skuMatches } = await untyped(auth.db)
+      .from("product_variants")
+      .select("id, product_id, sku")
+      .eq("workspace_id", store.workspace_id)
+      .in("sku", skus);
+
+    const bySku = new Map<string, { id: string; product_id: string }>();
+    for (const row of (skuMatches ?? []) as Array<{ id: string; product_id: string; sku: string | null }>) {
+      if (row.sku) bySku.set(row.sku.trim().toLowerCase(), { id: row.id, product_id: row.product_id });
+    }
+
+    const skuLinks = product.variants
+      .map((ext) => {
+        const key = ext.sku?.trim().toLowerCase() || "";
+        const match = key ? bySku.get(key) : undefined;
+        if (!match) return null;
+        return {
+          store_id: store.id,
+          workspace_id: store.workspace_id,
+          seller_id: auth.sellerId,
+          external_product_id: product.externalId,
+          external_variant_id: ext.externalId,
+          external_inventory_item_id: ext.inventoryItemId ?? null,
+          product_id: match.product_id,
+          variant_id: match.id,
+          sync_enabled: true,
+          last_synced_at: nowIso,
+        };
+      })
+      .filter(Boolean);
+
+    if (skuLinks.length > 0) {
+      await untyped(auth.db).from("product_external_links").upsert(skuLinks, {
+        onConflict: "store_id,external_product_id,external_variant_id",
+      });
+      return "updated";
+    }
   }
 
   const created = await createProduct(auth, {

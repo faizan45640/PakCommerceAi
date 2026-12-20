@@ -11,6 +11,7 @@ import type {
 import { ConflictError, NotFoundError, ValidationError } from "../lib/http-errors.js";
 import { decodePageCursor, encodePageCursor } from "../lib/page-cursor.js";
 import type { SellerContext } from "./seller-context.js";
+import { pushProductEditsToConnectedStores } from "../stores/channel-control-service.js";
 import { buildSearchText } from "./product-search-text.js";
 import type { ProductListRow } from "./product-mapper.js";
 import { toProduct, toProductListItem } from "./product-mapper.js";
@@ -261,7 +262,22 @@ export async function updateProduct(
     }
   }
 
-  return getProduct(auth, id);
+  const updated = await getProduct(auth, id);
+  // Push title, description, status, or tag edits outbound to enabled connected stores (non-blocking).
+  if (
+    input.title !== undefined ||
+    input.description !== undefined ||
+    input.status !== undefined ||
+    input.tags !== undefined
+  ) {
+    void pushProductEditsToConnectedStores(updated.workspaceId, id, {
+      ...(input.title !== undefined ? { title: input.title } : {}),
+      ...(input.description !== undefined ? { description: input.description } : {}),
+      ...(input.status !== undefined ? { status: input.status } : {}),
+      ...(input.tags !== undefined ? { tags: input.tags } : {}),
+    });
+  }
+  return updated;
 }
 
 /**
@@ -286,7 +302,10 @@ export async function archiveProduct(
   if (error) throw translatePostgresError(error);
   if (!data) throw new NotFoundError("Product not found.");
 
-  return getProduct(auth, id);
+  const updated = await getProduct(auth, id);
+  // Push archive status outbound to all enabled connected stores (non-blocking).
+  void pushProductEditsToConnectedStores(updated.workspaceId, id, { status: "archived" });
+  return updated;
 }
 
 /**

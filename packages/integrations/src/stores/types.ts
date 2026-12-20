@@ -45,11 +45,54 @@ export interface InventoryUpdateResult {
   externalLocationId?: string | null;
 }
 
+export interface PublishProductVariantInput {
+  localVariantId: string;
+  title: string;
+  sku: string | null;
+  priceAmountMinor: number;
+  compareAtAmountMinor: number | null;
+  quantityOnHand: number | null;
+  trackInventory: boolean;
+}
+
+export interface PublishProductInput {
+  title: string;
+  description: string | null;
+  status: "active" | "draft" | "archived";
+  tags: string[];
+  imageUrl: string | null;
+  variants: PublishProductVariantInput[];
+}
+
+export interface PublishedProductResult {
+  externalProductId: string;
+  variants: Array<{
+    localVariantId: string;
+    externalVariantId: string;
+    externalInventoryItemId?: string | null;
+  }>;
+}
+
+export interface UpdateExternalProductInput {
+  externalProductId: string;
+  title?: string;
+  description?: string | null;
+  status?: "active" | "draft" | "archived";
+  tags?: string[];
+  variants?: Array<{
+    externalVariantId: string;
+    priceAmountMinor?: number;
+    sku?: string | null;
+  }>;
+}
+
 export interface StoreConnector {
   readonly provider: StoreProvider;
   verifyConnection(): Promise<StoreConnectionInfo>;
   fetchProducts(options?: { limit?: number }): Promise<NormalizedExternalProduct[]>;
   updateInventory(input: InventoryUpdateInput): Promise<InventoryUpdateResult>;
+  createProduct(input: PublishProductInput): Promise<PublishedProductResult>;
+  updateProduct(input: UpdateExternalProductInput): Promise<void>;
 }
 
 export type StoreCredentials =

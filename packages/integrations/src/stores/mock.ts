@@ -104,4 +104,23 @@ export class MockStoreConnector implements StoreConnector {
   async updateInventory(): Promise<{ externalLocationId?: string | null }> {
     return {};
   }
+
+  async createProduct(input: {
+    title: string;
+    variants: Array<{ localVariantId: string }>;
+  }): Promise<{
+    externalProductId: string;
+    variants: Array<{ localVariantId: string; externalVariantId: string }>;
+  }> {
+    const extId = `mock-prod-${Date.now()}`;
+    return {
+      externalProductId: extId,
+      variants: input.variants.map((v, i) => ({
+        localVariantId: v.localVariantId,
+        externalVariantId: `${extId}-v${i}`,
+      })),
+    };
+  }
+
+  async updateProduct(): Promise<void> {}
 }

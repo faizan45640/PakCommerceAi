@@ -143,3 +143,152 @@ export async function syncSingleProduct(
   );
   return response.data;
 }
+
+export interface ProductChannelStatus {
+  storeId: string;
+  storeName: string;
+  storeUrl: string;
+  provider: "shopify" | "woocommerce" | "mock";
+  linked: boolean;
+  linkId: string | null;
+  externalProductId: string | null;
+  syncEnabled: boolean;
+  lastSyncedAt: string | null;
+  conflict: {
+    linkId: string;
+    variantId: string;
+    variantTitle: string;
+    centralQty: number | null;
+    externalQty: number;
+    detectedAt: string | null;
+  } | null;
+}
+
+export async function fetchProductChannels(
+  workspaceId: string,
+  productId: string,
+): Promise<ProductChannelStatus[]> {
+  const query = new URLSearchParams({ workspaceId }).toString();
+  const response = await apiFetch<ApiDataResponse<ProductChannelStatus[]>>(
+    `/api/v1/stores/products/${encodeURIComponent(productId)}/channels?${query}`,
+  );
+  return response.data;
+}
+
+export async function toggleProductChannelSync(
+  workspaceId: string,
+  productId: string,
+  storeId: string,
+  syncEnabled: boolean,
+): Promise<void> {
+  const query = new URLSearchParams({ workspaceId }).toString();
+  await apiFetch(
+    `/api/v1/stores/products/${encodeURIComponent(productId)}/channels/${encodeURIComponent(storeId)}?${query}`,
+    { method: "PATCH", body: JSON.stringify({ syncEnabled }) },
+  );
+}
+
+export async function publishProductToStoreApi(
+  workspaceId: string,
+  productId: string,
+  storeId: string,
+): Promise<{ externalProductId: string; storeName: string }> {
+  const query = new URLSearchParams({ workspaceId }).toString();
+  const response = await apiFetch<ApiDataResponse<{ externalProductId: string; storeName: string }>>(
+    `/api/v1/stores/products/${encodeURIComponent(productId)}/publish?${query}`,
+    { method: "POST", body: JSON.stringify({ storeId }) },
+  );
+  return response.data;
+}
+
+export async function resolveStockConflictApi(
+  workspaceId: string,
+  linkId: string,
+  resolution: "keep_central" | "keep_store",
+): Promise<{ message: string }> {
+  const query = new URLSearchParams({ workspaceId }).toString();
+  const response = await apiFetch<ApiDataResponse<{ message: string }>>(
+    `/api/v1/stores/conflicts/${encodeURIComponent(linkId)}/resolve?${query}`,
+    { method: "POST", body: JSON.stringify({ resolution }) },
+  );
+  return response.data;
+}
+
+export interface CategorySyncRule {
+  id: string;
+  workspace_id: string;
+  category_id: string;
+  store_id: string;
+  auto_publish: boolean;
+  is_active: boolean;
+  created_at: string;
+}
+
+export async function fetchCategorySyncRules(workspaceId: string): Promise<CategorySyncRule[]> {
+  const query = new URLSearchParams({ workspaceId }).toString();
+  const response = await apiFetch<ApiDataResponse<CategorySyncRule[]>>(
+    `/api/v1/stores/category-rules?${query}`,
+  );
+  return response.data;
+}
+
+export async function saveCategorySyncRule(input: {
+  workspaceId: string;
+  categoryId: string;
+  storeId: string;
+  autoPublish?: boolean;
+}): Promise<CategorySyncRule> {
+  const response = await apiFetch<ApiDataResponse<CategorySyncRule>>(
+    "/api/v1/stores/category-rules",
+    { method: "POST", body: JSON.stringify(input) },
+  );
+  return response.data;
+}
+
+export async function deleteCategorySyncRule(workspaceId: string, ruleId: string): Promise<void> {
+  const query = new URLSearchParams({ workspaceId }).toString();
+  await apiFetch(`/api/v1/stores/category-rules/${encodeURIComponent(ruleId)}?${query}`, {
+    method: "DELETE",
+  });
+}
+
+export interface PartnerShare {
+  id: string;
+  owner_workspace_id: string;
+  partner_email: string;
+  permission: "view_only" | "auto_sync";
+  category_id: string | null;
+  product_id: string | null;
+  revoked_at: string | null;
+  created_at: string;
+}
+
+export async function fetchPartnerShares(workspaceId: string): Promise<PartnerShare[]> {
+  const query = new URLSearchParams({ workspaceId }).toString();
+  const response = await apiFetch<ApiDataResponse<PartnerShare[]>>(
+    `/api/v1/stores/partner-shares?${query}`,
+  );
+  return response.data;
+}
+
+export async function createPartnerShareApi(input: {
+  workspaceId: string;
+  partnerEmail: string;
+  permission: "view_only" | "auto_sync";
+  categoryId?: string | null;
+  productId?: string | null;
+}): Promise<PartnerShare> {
+  const response = await apiFetch<ApiDataResponse<PartnerShare>>(
+    "/api/v1/stores/partner-shares",
+    { method: "POST", body: JSON.stringify(input) },
+  );
+  return response.data;
+}
+
+export async function revokePartnerShareApi(workspaceId: string, shareId: string): Promise<void> {
+  const query = new URLSearchParams({ workspaceId }).toString();
+  await apiFetch(
+    `/api/v1/stores/partner-shares/${encodeURIComponent(shareId)}/revoke?${query}`,
+    { method: "POST" },
+  );
+}
