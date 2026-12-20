@@ -7,6 +7,7 @@ import type { Category, StoreSummary } from "@pakcommerce/shared";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
+import { LoadError, loadErrorMessage } from "@/components/store-sync/load-error";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ApiRequestError } from "@/lib/api/api-client";
@@ -32,6 +33,8 @@ export function CategoryRulesCard({ workspaceId, stores }: CategoryRulesCardProp
   const [categories, setCategories] = React.useState<Category[]>([]);
   const [rules, setRules] = React.useState<CategorySyncRule[]>([]);
   const [loading, setLoading] = React.useState(true);
+  const [loadError, setLoadError] = React.useState<string | null>(null);
+  const [attempt, setAttempt] = React.useState(0);
   const [selectedCat, setSelectedCat] = React.useState("");
   const [selectedStore, setSelectedStore] = React.useState("");
   const [saving, setSaving] = React.useState(false);
@@ -39,11 +42,15 @@ export function CategoryRulesCard({ workspaceId, stores }: CategoryRulesCardProp
 
   React.useEffect(() => {
     let ignore = false;
-    Promise.all([fetchCategories(workspaceId).catch(() => []), fetchCategorySyncRules(workspaceId).catch(() => [])])
+    Promise.all([fetchCategories(workspaceId), fetchCategorySyncRules(workspaceId)])
       .then(([cats, rls]) => {
         if (ignore) return;
         setCategories(cats);
         setRules(rls);
+        setLoadError(null);
+      })
+      .catch((err: unknown) => {
+        if (!ignore) setLoadError(loadErrorMessage(err, "Couldn't load your categories and rules."));
       })
       .finally(() => {
         if (!ignore) setLoading(false);
@@ -51,7 +58,7 @@ export function CategoryRulesCard({ workspaceId, stores }: CategoryRulesCardProp
     return () => {
       ignore = true;
     };
-  }, [workspaceId]);
+  }, [workspaceId, attempt]);
 
   // Default to the first option until the seller picks one.
   const categoryId = selectedCat || categories[0]?.id || "";
@@ -104,6 +111,14 @@ export function CategoryRulesCard({ workspaceId, stores }: CategoryRulesCardProp
       <CardContent className="space-y-3">
         {loading ? (
           <div className="h-9 animate-pulse rounded-md bg-muted" aria-busy="true" />
+        ) : loadError ? (
+          <LoadError
+            message={loadError}
+            onRetry={() => {
+              setLoading(true);
+              setAttempt((v) => v + 1);
+            }}
+          />
         ) : stores.length === 0 ? (
           <p className="text-muted-foreground text-xs">Connect a store first, then come back to add a rule.</p>
         ) : categories.length === 0 ? (
@@ -149,7 +164,7 @@ export function CategoryRulesCard({ workspaceId, stores }: CategoryRulesCardProp
           </div>
         )}
 
-        {!loading && rules.length === 0 && stores.length > 0 && categories.length > 0 ? (
+        {!loading && !loadError && rules.length === 0 && stores.length > 0 && categories.length > 0 ? (
           <p className="text-muted-foreground text-xs">
             No rules yet. A new product is only listed on a store when you publish it from its product page.
           </p>

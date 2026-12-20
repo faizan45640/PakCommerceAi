@@ -19,6 +19,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { LoadError, loadErrorMessage } from "@/components/store-sync/load-error";
 import { ApiRequestError } from "@/lib/api/api-client";
 import { fetchCategories } from "@/lib/api/categories";
 import {
@@ -45,6 +46,8 @@ export function SharedByYouCard({ workspaceId }: { workspaceId: string }) {
   const [log, setLog] = React.useState<PartnerAccessLogEntry[]>([]);
   const [categories, setCategories] = React.useState<Category[]>([]);
   const [loading, setLoading] = React.useState(true);
+  const [loadError, setLoadError] = React.useState<string | null>(null);
+  const [attempt, setAttempt] = React.useState(0);
 
   const [partnerEmail, setPartnerEmail] = React.useState("");
   const [permission, setPermission] = React.useState<PartnerPermission>("view_only");
@@ -56,8 +59,9 @@ export function SharedByYouCard({ workspaceId }: { workspaceId: string }) {
   React.useEffect(() => {
     let ignore = false;
     Promise.all([
-      fetchPartnerShares(workspaceId).catch(() => [] as PartnerShare[]),
-      fetchPartnerAccessLog(workspaceId).catch(() => [] as PartnerAccessLogEntry[]),
+      fetchPartnerShares(workspaceId),
+      fetchPartnerAccessLog(workspaceId),
+      // Categories only fill the "What to share" list; without them you can still share the whole catalog.
       fetchCategories(workspaceId).catch(() => [] as Category[]),
     ])
       .then(([shareRows, logRows, categoryRows]) => {
@@ -65,6 +69,10 @@ export function SharedByYouCard({ workspaceId }: { workspaceId: string }) {
         setShares(shareRows);
         setLog(logRows);
         setCategories(categoryRows);
+        setLoadError(null);
+      })
+      .catch((err: unknown) => {
+        if (!ignore) setLoadError(loadErrorMessage(err, "Couldn't load who you share with."));
       })
       .finally(() => {
         if (!ignore) setLoading(false);
@@ -72,11 +80,13 @@ export function SharedByYouCard({ workspaceId }: { workspaceId: string }) {
     return () => {
       ignore = true;
     };
-  }, [workspaceId]);
+  }, [workspaceId, attempt]);
 
   const categoryName = (id: string) => categories.find((c) => c.id === id)?.name;
   const active = shares.filter((share) => !share.revoked_at);
-  const revoked = shares.filter((share) => share.revoked_at);
+  const activeEmails = new Set(active.map((share) => share.partner_email));
+  // Someone you stopped and then shared with again is listed once, under "People with access".
+  const revoked = shares.filter((share) => share.revoked_at && !activeEmails.has(share.partner_email));
 
   async function handleShare(event: React.FormEvent) {
     event.preventDefault();
@@ -206,6 +216,14 @@ export function SharedByYouCard({ workspaceId }: { workspaceId: string }) {
           <h3 className="font-medium text-xs">People with access</h3>
           {loading ? (
             <div className="h-10 animate-pulse rounded-lg bg-muted" />
+          ) : loadError ? (
+            <LoadError
+              message={loadError}
+              onRetry={() => {
+                setLoading(true);
+                setAttempt((v) => v + 1);
+              }}
+            />
           ) : active.length === 0 ? (
             <p className="text-muted-foreground text-xs">You aren&apos;t sharing with anyone.</p>
           ) : (
@@ -246,7 +264,7 @@ export function SharedByYouCard({ workspaceId }: { workspaceId: string }) {
             <History className="size-3.5 text-muted-foreground" />
             What partners did with your shares
           </h3>
-          {loading ? null : log.length === 0 ? (
+          {loading || loadError ? null : log.length === 0 ? (
             <p className="text-muted-foreground text-xs">Nothing yet.</p>
           ) : (
             <ul className="divide-y text-xs">

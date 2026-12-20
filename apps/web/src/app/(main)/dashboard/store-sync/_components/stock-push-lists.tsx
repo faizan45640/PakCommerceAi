@@ -6,6 +6,7 @@ import { ArrowUpFromLine, ChevronDown, ListChecks, Plus, Trash2 } from "lucide-r
 import type { StoreSummary, SyncGroup } from "@pakcommerce/shared";
 import { toast } from "sonner";
 
+import { LoadError, loadErrorMessage } from "@/components/store-sync/load-error";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -48,6 +49,8 @@ function plural(count: number, one: string, many = `${one}s`) {
 export function StockPushListsCard({ workspaceId, stores }: StockPushListsProps) {
   const [groups, setGroups] = React.useState<SyncGroup[]>([]);
   const [loading, setLoading] = React.useState(true);
+  const [loadError, setLoadError] = React.useState<string | null>(null);
+  const [attempt, setAttempt] = React.useState(0);
   const [expanded, setExpanded] = React.useState(false);
   const [busyId, setBusyId] = React.useState<string | null>(null);
   const [dialogOpen, setDialogOpen] = React.useState(false);
@@ -65,16 +68,21 @@ export function StockPushListsCard({ workspaceId, stores }: StockPushListsProps)
       .then((rows) => {
         if (ignore) return;
         setGroups(rows);
+        setLoadError(null);
         if (rows.length > 0) setExpanded(true);
       })
-      .catch(() => {})
+      .catch((err: unknown) => {
+        if (ignore) return;
+        setLoadError(loadErrorMessage(err, "Couldn't load your stock lists."));
+        setExpanded(true);
+      })
       .finally(() => {
         if (!ignore) setLoading(false);
       });
     return () => {
       ignore = true;
     };
-  }, [workspaceId]);
+  }, [workspaceId, attempt]);
 
   const storeNames = (ids: string[]) =>
     ids.map((id) => stores.find((s) => s.id === id)?.name ?? "a disconnected store").join(", ");
@@ -192,6 +200,14 @@ export function StockPushListsCard({ workspaceId, stores }: StockPushListsProps)
           <CardContent className="space-y-3">
             {loading ? (
               <div className="h-14 animate-pulse rounded-lg bg-muted" />
+            ) : loadError ? (
+              <LoadError
+                message={loadError}
+                onRetry={() => {
+                  setLoading(true);
+                  setAttempt((v) => v + 1);
+                }}
+              />
             ) : groups.length === 0 ? (
               <p className="text-muted-foreground text-xs">No lists yet.</p>
             ) : (

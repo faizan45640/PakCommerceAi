@@ -6,6 +6,7 @@ import { formatDistanceToNow } from "date-fns";
 import { AlertTriangle, ArrowUpFromLine, Store, Upload } from "lucide-react";
 import { toast } from "sonner";
 
+import { LoadError, loadErrorMessage } from "@/components/store-sync/load-error";
 import { StockConflictsCard } from "@/components/store-sync/stock-conflicts-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -42,14 +43,16 @@ interface ChannelSyncCardProps {
 export function ChannelSyncCard({ workspaceId, productId, onStockChanged }: ChannelSyncCardProps) {
   const [channels, setChannels] = React.useState<ProductChannelStatus[]>([]);
   const [loading, setLoading] = React.useState(true);
+  const [loadError, setLoadError] = React.useState<string | null>(null);
   const [busyStoreId, setBusyStoreId] = React.useState<string | null>(null);
   const [publishTarget, setPublishTarget] = React.useState<ProductChannelStatus | null>(null);
 
   const load = React.useCallback(async () => {
     try {
       setChannels(await fetchProductChannels(workspaceId, productId));
-    } catch {
-      // No stores yet: the empty state below covers it.
+      setLoadError(null);
+    } catch (err) {
+      setLoadError(loadErrorMessage(err, "Couldn't load this product's stores."));
     } finally {
       setLoading(false);
     }
@@ -135,6 +138,8 @@ export function ChannelSyncCard({ workspaceId, productId, onStockChanged }: Chan
 
         {loading ? (
           <div className="h-16 animate-pulse rounded-lg bg-muted" />
+        ) : loadError && channels.length === 0 ? (
+          <LoadError message={loadError} onRetry={() => void load()} />
         ) : channels.length === 0 ? (
           <div className="rounded-lg border border-dashed p-4 text-center text-muted-foreground text-xs">
             No stores connected yet.{" "}
