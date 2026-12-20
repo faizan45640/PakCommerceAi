@@ -82,7 +82,7 @@ describe("approvalTitle", () => {
       "Book TCS for order #1A2B3C4D (cash on delivery, Rs 25,000)",
       "Cancel the Leopards shipment LP123 for order #1A2B3C4D",
       "Change the price of Lawn kurta (Medium) to Rs 3,800",
-      "Edit the name and tags of Lawn kurta",
+      "Edit the title and tags of Lawn kurta",
     ]);
   });
 
@@ -93,6 +93,13 @@ describe("approvalTitle", () => {
     expect(approvalTitle({ ...ACTIONS["product.update_price"], variantTitle: null } as ApprovalAction)).toBe(
       "Change the price of Lawn kurta to Rs 3,800",
     );
+  });
+});
+
+describe("product edit titles", () => {
+  it("names the fields in a fixed order, as the stored jsonb may reorder them", () => {
+    const stored = { ...ACTIONS["product.update_product"], changes: { tags: ["summer"], title: "Lawn kurta 3-piece" } };
+    expect(approvalTitle(stored as ApprovalAction)).toBe("Edit the title and tags of Lawn kurta");
   });
 });
 

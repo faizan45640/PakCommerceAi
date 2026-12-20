@@ -1,4 +1,5 @@
 import {
+  changedProductFields,
   COD_HIGH_VALUE_THRESHOLD_MINOR,
   formatRupees,
   type ApprovalAction,
@@ -38,8 +39,6 @@ export function requesterLabel(requestedBy: ApprovalRequest["requestedBy"]): str
   }
 }
 
-const PRODUCT_FIELD_WORDS = { title: "name", description: "description", status: "status", tags: "tags" } as const;
-
 /** One line saying what the AI wants to do, e.g. "Change the price of Lawn kurta (Medium) to Rs 3,800". */
 export function approvalTitle(action: ApprovalAction): string {
   switch (action.kind) {
@@ -58,10 +57,7 @@ export function approvalTitle(action: ApprovalAction): string {
       return `Change the price of ${name} to ${formatRupees(action.proposedPrice.amountMinor)}`;
     }
     case "product.update_product": {
-      const fields = (Object.keys(action.changes) as (keyof typeof PRODUCT_FIELD_WORDS)[]).map(
-        (field) => PRODUCT_FIELD_WORDS[field],
-      );
-      return `Edit the ${joinWords(fields)} of ${action.productTitle}`;
+      return `Edit the ${joinWords(changedProductFields(action.changes))} of ${action.productTitle}`;
     }
   }
 }
