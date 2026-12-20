@@ -31,6 +31,7 @@ export interface PushStockResult {
   skipped: number;
   failed: number;
   errors: string[];
+  failedStoreIds: string[];
 }
 
 export interface PushProductEditsInput {
@@ -124,7 +125,7 @@ function ensureStat(stats: Map<string, StoreSyncStat>, storeId: string): StoreSy
 export async function pushStockToStores(input: PushStockInput): Promise<PushStockResult> {
   const variantIds = [...new Set(input.variantIds)];
   if (variantIds.length === 0) {
-    return { updated: 0, skipped: 0, failed: 0, errors: [] };
+    return { updated: 0, skipped: 0, failed: 0, errors: [], failedStoreIds: [] };
   }
 
   const startedAt = new Date().toISOString();
@@ -176,7 +177,7 @@ export async function pushStockToStores(input: PushStockInput): Promise<PushStoc
   }>).filter((link) => !excluded.has(link.store_id));
 
   if (linkRows.length === 0) {
-    return { updated: 0, skipped: variantIds.length, failed: 0, errors: [] };
+    return { updated: 0, skipped: variantIds.length, failed: 0, errors: [], failedStoreIds: [] };
   }
 
   const targetStoreIds = [...new Set(linkRows.map((l) => l.store_id))];
@@ -258,7 +259,13 @@ export async function pushStockToStores(input: PushStockInput): Promise<PushStoc
 
   await writeOutboundSyncLogs(input.workspaceId, stores, stats, startedAt);
 
-  return { updated, skipped, failed, errors: allErrors };
+  const failedStoreIds = [
+    ...new Set(
+      [...stats.entries()].filter(([, stat]) => stat.failed > 0).map(([storeId]) => storeId),
+    ),
+  ];
+
+  return { updated, skipped, failed, errors: allErrors, failedStoreIds };
 }
 
 /** Pushes product metadata edits to all enabled linked stores. */
@@ -360,17 +367,24 @@ function sleep(ms: number): Promise<void> {
  * In-process fallback when Redis/BullMQ is not configured: retries with the
  * same exponential backoff shape as the queue so the outcome is equivalent.
  */
-function runInlineWithRetries(run: () => Promise<{ failed: number; errors: string[] }>): void {
+function runInlineWithRetries<T extends { failed: number; errors: string[]; failedStoreIds?: string[] }>(
+  run: (retryStoreIds?: string[]) => Promise<T>,
+): void {
   void (async () => {
     const delays = [300, 900, 2_700];
+    let retryStoreIds: string[] | undefined;
     for (let attempt = 0; attempt < delays.length; attempt += 1) {
       try {
-        const result = await run();
+        const result = await run(retryStoreIds);
         if (result.failed === 0) return;
         if (attempt === delays.length - 1) {
           console.warn("[outbound-sync] Inline retries exhausted:", result.errors.slice(0, 5));
           return;
         }
+        retryStoreIds =
+          result.failedStoreIds && result.failedStoreIds.length > 0
+            ? result.failedStoreIds
+            : undefined;
       } catch (error) {
         if (attempt === delays.length - 1) {
           console.error("[outbound-sync] Inline sync failed after retries:", error);
@@ -394,7 +408,12 @@ export async function enqueueStockPush(
   });
   if (queued.queued) return queued;
 
-  runInlineWithRetries(() => pushStockToStores(input));
+  runInlineWithRetries((retryStoreIds) =>
+    pushStockToStores({
+      ...input,
+      ...(retryStoreIds && retryStoreIds.length > 0 ? { storeIds: retryStoreIds } : {}),
+    }),
+  );
   return queued;
 }
 

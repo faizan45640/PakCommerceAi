@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import {
   buildCredentialHint,
   type CreateStoreConnectorOptions,
@@ -31,7 +33,7 @@ export function buildShopifyConnectorOptions(
       onCredentialsRefreshed: async (nextCredentials) => {
         const nextPayload: StoreCredentials = { provider: "shopify", credentials: nextCredentials };
         const admin = createApiSupabaseAdminClient();
-        const secretName = `store:${workspaceId}:shopify:${storeId}:credentials`;
+        const secretName = `store:${workspaceId}:shopify:${randomUUID()}:credentials`;
         const { data: existing, error: existingErr } = await untyped(admin)
           .from("connected_stores")
           .select("credentials_secret_id")

@@ -359,32 +359,41 @@ export class WooCommerceStoreConnector implements StoreConnector {
       }
 
       const published: PublishedProductResult["variants"] = [];
-      for (let index = 0; index < input.variants.length; index += 1) {
-        const variant = input.variants[index]!;
-        const variation = await this.requestJson<{ id?: number }>(
-          "POST",
-          `/products/${parent.id}/variations`,
-          {
-            regular_price: (variant.priceAmountMinor / 100).toFixed(2),
-            sku: variant.sku ?? undefined,
-            manage_stock: variant.trackInventory,
-            ...(variant.trackInventory && variant.quantityOnHand !== null
-              ? { stock_quantity: Math.max(0, Math.round(variant.quantityOnHand)) }
-              : {}),
-            attributes: [{ name: "Option", option: labels[index] }],
-          },
-          "variation publish",
-        );
-        if (!variation.id) {
-          throw new StoreConnectorError(
-            "Unexpected WooCommerce variation publish response.",
-            "invalid_response",
+      try {
+        for (let index = 0; index < input.variants.length; index += 1) {
+          const variant = input.variants[index]!;
+          const variation = await this.requestJson<{ id?: number }>(
+            "POST",
+            `/products/${parent.id}/variations`,
+            {
+              regular_price: (variant.priceAmountMinor / 100).toFixed(2),
+              sku: variant.sku ?? undefined,
+              manage_stock: variant.trackInventory,
+              ...(variant.trackInventory && variant.quantityOnHand !== null
+                ? { stock_quantity: Math.max(0, Math.round(variant.quantityOnHand)) }
+                : {}),
+              attributes: [{ name: "Option", option: labels[index] }],
+            },
+            "variation publish",
           );
+          if (!variation.id) {
+            throw new StoreConnectorError(
+              "Unexpected WooCommerce variation publish response.",
+              "invalid_response",
+            );
+          }
+          published.push({
+            localVariantId: variant.localVariantId,
+            externalVariantId: String(variation.id),
+          });
         }
-        published.push({
-          localVariantId: variant.localVariantId,
-          externalVariantId: String(variation.id),
-        });
+      } catch (error) {
+        await this.fetchImpl(this.endpoint(`/products/${parent.id}?force=true`), {
+          method: "DELETE",
+          headers: { Authorization: this.authHeader },
+          signal: AbortSignal.timeout(10_000),
+        }).catch(() => undefined);
+        throw error;
       }
 
       return { externalProductId: String(parent.id), variants: published };

@@ -285,7 +285,7 @@ export async function resolveStockConflict(
 
   if (resolution === "keep_store") {
     if (centralQty !== externalQty) {
-      await setStoreStock({
+      const stockResult = await setStoreStock({
         workspaceId,
         variantId: link.variant_id,
         targetQuantity: externalQty,
@@ -294,6 +294,14 @@ export async function resolveStockConflict(
         reason: "correction",
         ensureTracked: true,
       });
+
+      if (!stockResult.applied && stockResult.reason !== "stock_unchanged") {
+        throw new ConflictError(
+          stockResult.reason === "stock_below_reserved"
+            ? "Cannot set stock below the reserved quantity for open orders. Fulfill or cancel reserved orders first, or choose Keep PakCommerce Stock."
+            : `Could not update central stock (${stockResult.reason ?? "unknown"}).`,
+        );
+      }
     }
 
     await untyped(admin)

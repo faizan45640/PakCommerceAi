@@ -4,7 +4,6 @@ import type {
   SyncGroupPushResult,
 } from "@pakcommerce/shared";
 import { NotFoundError } from "../lib/http-errors.js";
-import { createApiSupabaseAdminClient } from "../lib/supabase.js";
 import type { SellerContext } from "../middleware/seller-context.js";
 import { pushStockToStores } from "./outbound-sync.js";
 
@@ -209,60 +208,6 @@ export async function pushSyncGroupInventory(
     summary,
     errors: result.errors.slice(0, 5),
   };
-}
-
-/**
- * Called automatically after an order is confirmed in PakCommerce.
- * Pushes updated central stock to connected stores belonging to any active
- * `push_on_order_confirm` sync group (best-effort; never blocks order confirmation).
- */
-export async function pushOrderVariantsToConnectedStores(
-  workspaceId: string,
-  variantIds: string[],
-): Promise<void> {
-  const uniqueIds = [...new Set(variantIds)];
-  if (uniqueIds.length === 0) return;
-
-  try {
-    const admin = createApiSupabaseAdminClient();
-    const { data: items } = await untyped(admin)
-      .from("sync_group_items")
-      .select("sync_group_id, variant_id")
-      .eq("workspace_id", workspaceId)
-      .in("variant_id", uniqueIds);
-
-    const itemRows = (items ?? []) as Array<{ sync_group_id: string; variant_id: string }>;
-    if (itemRows.length === 0) return;
-
-    const groupIds = [...new Set(itemRows.map((i) => i.sync_group_id))];
-    const { data: activeGroups } = await untyped(admin)
-      .from("sync_groups")
-      .select("id")
-      .eq("workspace_id", workspaceId)
-      .eq("is_active", true)
-      .eq("push_on_order_confirm", true)
-      .in("id", groupIds);
-
-    const activeIds = ((activeGroups ?? []) as Array<{ id: string }>).map((g) => g.id);
-    if (activeIds.length === 0) return;
-
-    const { data: storeLinks } = await untyped(admin)
-      .from("sync_group_stores")
-      .select("store_id")
-      .in("sync_group_id", activeIds);
-
-    const storeIds = [
-      ...new Set(((storeLinks ?? []) as Array<{ store_id: string }>).map((s) => s.store_id)),
-    ];
-    if (storeIds.length === 0) return;
-
-    const result = await pushVariantsToStores(workspaceId, uniqueIds, storeIds);
-    if (result.errors.length > 0) {
-      console.warn("[sync-groups] Post-order stock push warnings:", result.errors);
-    }
-  } catch (error) {
-    console.error("[sync-groups] Post-order stock push failed:", error);
-  }
 }
 
 export interface ProductStoreLinkInfo {
