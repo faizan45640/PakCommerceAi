@@ -16,9 +16,8 @@ import { fetchStockConflicts, fetchStores } from "@/lib/api/stores";
 
 import { ConnectStoreDialog } from "./connect-store-dialog";
 import { HowSyncWorks } from "./how-sync-works";
+import { PartnersPanel } from "./partners-panel";
 import { RulesPanel } from "./rules-panel";
-import { SharedByYouCard } from "./shared-by-you";
-import { PartnerAccessLog } from "./shared-with-you";
 import { StoresPanel } from "./stores-panel";
 import { STORE_SYNC_PATH, isStoreSyncTab, type StoreSyncTab } from "./store-sync-tabs";
 
@@ -157,8 +156,7 @@ export function StoreSyncWorkspace({ initialTab }: { initialTab: StoreSyncTab })
             </TabsContent>
 
             <TabsContent value="partners" className="flex flex-col gap-4">
-              <SharedByYouCard workspaceId={workspaceId} />
-              <PartnerAccessLog workspaceId={workspaceId} stores={stores} />
+              <PartnersPanel workspaceId={workspaceId} stores={stores} />
             </TabsContent>
           </Tabs>
 

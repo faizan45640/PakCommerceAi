@@ -1,57 +1,84 @@
 "use client";
 
 import * as React from "react";
-import { Download, Handshake, Users } from "lucide-react";
+import Link from "next/link";
+import { Download, Eye, Inbox, Upload } from "lucide-react";
 import type { StoreSummary } from "@pakcommerce/shared";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { EmptyState } from "@/components/dashboard/empty-state";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import {
-  fetchPartnerAccessLog,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
+import { ApiRequestError } from "@/lib/api/api-client";
+import {
   fetchPartnerCatalog,
   importPartnerProductApi,
-  type PartnerAccessLogEntry,
+  type PartnerCatalogProduct,
   type PartnerCatalogShare,
 } from "@/lib/api/stores";
+import { formatPkr } from "@/lib/currency";
+import {
+  PARTNER_PERMISSION_COPY,
+  catalogImportMessage,
+  shareScopeLabel,
+  storeListingMessage,
+} from "@/lib/store-sync/partner-copy";
 
-interface PartnerAccessLogProps {
+interface SharedWithYouProps {
   workspaceId: string;
   stores: StoreSummary[];
 }
 
-const ACTION_LABELS: Record<PartnerAccessLogEntry["action"], string> = {
-  view_catalog: "Viewed catalog",
-  import_product: "Imported product",
-  publish_product: "Published to store",
-};
+interface ListingTarget {
+  share: PartnerCatalogShare;
+  product: PartnerCatalogProduct;
+}
 
-export function PartnerAccessLog({ workspaceId, stores }: PartnerAccessLogProps) {
+function stockOf(product: PartnerCatalogProduct): string {
+  const tracked = product.variants.filter((v) => v.trackInventory && v.quantityOnHand !== null);
+  if (tracked.length === 0) return "stock not counted";
+  return `${tracked.reduce((sum, v) => sum + (v.quantityOnHand ?? 0), 0)} in stock`;
+}
+
+function priceOf(product: PartnerCatalogProduct): string | null {
+  const prices = product.variants.map((v) => v.priceAmountMinor);
+  if (prices.length === 0) return null;
+  const low = Math.min(...prices);
+  const high = Math.max(...prices);
+  return low === high ? formatPkr(low) : `${formatPkr(low)} – ${formatPkr(high)}`;
+}
+
+/** Incoming: products other sellers share with you. Copying and listing are separate, deliberate steps. */
+export function SharedWithYouCard({ workspaceId, stores }: SharedWithYouProps) {
   const [shares, setShares] = React.useState<PartnerCatalogShare[]>([]);
-  const [logs, setLogs] = React.useState<PartnerAccessLogEntry[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
+  const [attempt, setAttempt] = React.useState(0);
   const [busyKey, setBusyKey] = React.useState<string | null>(null);
-  const [targetStoreId, setTargetStoreId] = React.useState<string>("");
-  const [tick, setTick] = React.useState(0);
+  const [listing, setListing] = React.useState<ListingTarget | null>(null);
+  const [listingStoreId, setListingStoreId] = React.useState("");
 
-  const effectiveStoreId = targetStoreId;
+  const connectedStores = stores.filter((store) => store.status === "connected");
 
   React.useEffect(() => {
     let ignore = false;
-    Promise.all([
-      fetchPartnerCatalog(workspaceId).catch(() => [] as PartnerCatalogShare[]),
-      fetchPartnerAccessLog(workspaceId).catch(() => [] as PartnerAccessLogEntry[]),
-    ])
-      .then(([catalog, accessLog]) => {
+    fetchPartnerCatalog(workspaceId)
+      .then((rows) => {
         if (ignore) return;
-        setShares(catalog);
-        setLogs(accessLog);
+        setShares(rows);
+        setError(null);
       })
       .catch((err: unknown) => {
-        if (!ignore) setError(err instanceof Error ? err.message : "Could not load partner data.");
+        if (!ignore) setError(err instanceof Error ? err.message : "Could not load products shared with you.");
       })
       .finally(() => {
         if (!ignore) setLoading(false);
@@ -59,162 +86,219 @@ export function PartnerAccessLog({ workspaceId, stores }: PartnerAccessLogProps)
     return () => {
       ignore = true;
     };
-  }, [workspaceId, tick]);
+  }, [workspaceId, attempt]);
 
-  async function handleImport(shareId: string, productId: string) {
-    const key = `${shareId}:${productId}`;
+  function markLinked(shareId: string, productId: string, partnerProductId: string) {
+    setShares((prev) =>
+      prev.map((share) =>
+        share.shareId !== shareId
+          ? share
+          : {
+              ...share,
+              products: share.products.map((p) =>
+                p.id === productId ? { ...p, linkedPartnerProductId: partnerProductId } : p,
+              ),
+            },
+      ),
+    );
+  }
+
+  async function addToCatalog(share: PartnerCatalogShare, product: PartnerCatalogProduct) {
+    const key = `${share.shareId}:${product.id}`;
     setBusyKey(key);
     try {
-      const result = await importPartnerProductApi({
-        workspaceId,
-        shareId,
-        productId,
-        ...(effectiveStoreId ? { storeId: effectiveStoreId } : {}),
-      });
-      toast.success(
-        result.created
-          ? result.publishedStoreId
-            ? "Imported and published to your store."
-            : "Imported into your catalog."
-          : result.publishedStoreId
-            ? "Published the linked product to your store."
-            : "This product is already linked in your catalog.",
-      );
-      setTick((value) => value + 1);
-    } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Could not import the shared product.");
+      // No storeId: this only ever copies into the catalog. Listing is its own step.
+      const result = await importPartnerProductApi({ workspaceId, shareId: share.shareId, productId: product.id });
+      markLinked(share.shareId, product.id, result.partnerProductId);
+      toast.success(catalogImportMessage(result));
+    } catch (err) {
+      toast.error(err instanceof ApiRequestError ? err.message : "Could not add the product to your catalog.");
     } finally {
       setBusyKey(null);
     }
   }
 
-  const sharedProducts = shares.flatMap((share) =>
-    share.products.map((product) => ({ share, product })),
-  );
+  function openListing(target: ListingTarget) {
+    setListing(target);
+    setListingStoreId(connectedStores[0]?.id ?? "");
+  }
+
+  async function confirmListing() {
+    if (!listing || !listingStoreId) return;
+    const store = connectedStores.find((s) => s.id === listingStoreId);
+    const key = `${listing.share.shareId}:${listing.product.id}`;
+    setBusyKey(key);
+    try {
+      const result = await importPartnerProductApi({
+        workspaceId,
+        shareId: listing.share.shareId,
+        productId: listing.product.id,
+        storeId: listingStoreId,
+      });
+      toast.success(storeListingMessage(result, store?.name ?? "your store"));
+      setListing(null);
+    } catch (err) {
+      toast.error(err instanceof ApiRequestError ? err.message : "Could not list the product.");
+    } finally {
+      setBusyKey(null);
+    }
+  }
 
   return (
     <Card className="h-full">
-      <CardHeader>
+      <CardHeader className="pb-3">
         <CardTitle className="flex items-center gap-2 text-sm">
-          <Users className="size-4 text-muted-foreground" />
-          Partner Catalog & Access
+          <Inbox className="size-4 text-muted-foreground" />
+          Shared with you
         </CardTitle>
+        <CardDescription className="text-xs">
+          Products other sellers share with your email. Adding one copies it into your catalog only. It goes on a store
+          only when you list it.
+        </CardDescription>
       </CardHeader>
-      <CardContent className="flex flex-col gap-4">
+
+      <CardContent className="space-y-4">
         {loading ? (
-          <p className="text-muted-foreground text-sm">Loading partner catalog…</p>
+          <div className="h-16 animate-pulse rounded-lg bg-muted" />
         ) : error ? (
-          <p role="alert" className="text-destructive text-sm">
-            {error}
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <p role="alert" className="text-destructive">
+              {error}
+            </p>
+            <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setAttempt((v) => v + 1)}>
+              Try again
+            </Button>
+          </div>
+        ) : shares.length === 0 ? (
+          <p className="text-muted-foreground text-xs">
+            Nobody has shared products with you yet. When a partner shares with the email you sign in with, they show up
+            here.
           </p>
         ) : (
-          <>
-            <div className="flex flex-col gap-2">
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-sm font-medium">Shared with you</p>
-                {sharedProducts.length > 0 && stores.length > 0 ? (
-                  <label className="flex items-center gap-2 text-xs">
-                    <span className="text-muted-foreground">Publish to</span>
-                    <select
-                      aria-label="Target store for imported products"
-                      className="border-input bg-background h-8 rounded-md border px-2 text-xs"
-                      value={effectiveStoreId}
-                      onChange={(event) => setTargetStoreId(event.target.value)}
-                    >
-                      <option value="">My catalog only</option>
-                      {stores
-                        .filter((store) => store.status === "connected")
-                        .map((store) => (
-                          <option key={store.id} value={store.id}>
-                            {store.name}
-                          </option>
-                        ))}
-                    </select>
-                  </label>
+          shares.map((share) => {
+            const canResell = share.permission === "auto_sync";
+            return (
+              <section key={share.shareId} className="space-y-2 rounded-lg border p-3">
+                <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                  <Badge variant={canResell ? "default" : "secondary"} className="gap-1 text-[10px]">
+                    {canResell ? <Download className="size-3" /> : <Eye className="size-3" />}
+                    {PARTNER_PERMISSION_COPY[share.permission].label}
+                  </Badge>
+                  <span className="text-muted-foreground">
+                    {shareScopeLabel({ category_id: share.categoryId, product_id: share.productId })} ·{" "}
+                    {share.products.length} {share.products.length === 1 ? "product" : "products"}
+                  </span>
+                </div>
+                {!canResell ? (
+                  <p className="rounded-md bg-muted/50 p-2 text-[11px] text-muted-foreground">
+                    You can look at these products but can&apos;t copy them. Ask your partner for &quot;
+                    {PARTNER_PERMISSION_COPY.auto_sync.label}&quot; access if you want to sell them.
+                  </p>
                 ) : null}
-              </div>
 
-              {sharedProducts.length === 0 ? (
-                <EmptyState
-                  title="No partner catalogs shared with you"
-                  description="When a partner shares a product, category, or catalog with your email, it appears here to import."
-                  className="border-0 py-6"
-                />
-              ) : (
-                <ul className="divide-y text-sm">
-                  {sharedProducts.map(({ share, product }) => {
-                    const key = `${share.shareId}:${product.id}`;
-                    const stock = product.variants.reduce(
-                      (sum, variant) => sum + (variant.quantityOnHand ?? 0),
-                      0,
-                    );
-                    return (
-                      <li key={key} className="flex items-center justify-between gap-3 py-2.5">
-                        <div className="min-w-0">
-                          <p className="truncate font-medium">{product.title}</p>
-                          <p className="text-muted-foreground truncate text-xs">
-                            {product.variants.length} option{product.variants.length === 1 ? "" : "s"} ·{" "}
-                            {stock} in stock
-                          </p>
-                          <div className="mt-1 flex flex-wrap gap-1.5">
-                            <Badge variant="outline">
-                              {share.permission === "auto_sync" ? "Auto-sync" : "View only"}
-                            </Badge>
-                            {product.linkedPartnerProductId ? (
-                              <Badge variant="secondary">Linked in your catalog</Badge>
-                            ) : null}
+                {share.products.length === 0 ? (
+                  <p className="text-muted-foreground text-xs">Nothing in this share right now.</p>
+                ) : (
+                  <ul className="divide-y text-sm">
+                    {share.products.map((product) => {
+                      const key = `${share.shareId}:${product.id}`;
+                      const busy = busyKey === key;
+                      const price = priceOf(product);
+                      return (
+                        <li key={key} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+                          <div className="min-w-0">
+                            <p className="truncate font-medium">{product.title}</p>
+                            <p className="truncate text-muted-foreground text-xs">
+                              {[price, stockOf(product)].filter(Boolean).join(" · ")}
+                            </p>
                           </div>
-                        </div>
-                        {share.permission === "auto_sync" ? (
-                          <Button
-                            size="sm"
-                            variant={product.linkedPartnerProductId ? "outline" : "default"}
-                            disabled={busyKey === key}
-                            onClick={() => void handleImport(share.shareId, product.id)}
-                          >
-                            <Download className="size-4" />
-                            {busyKey === key
-                              ? "Working…"
-                              : product.linkedPartnerProductId && effectiveStoreId
-                                ? "Publish"
-                                : product.linkedPartnerProductId
-                                  ? "Linked"
-                                  : "Import"}
-                          </Button>
-                        ) : null}
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </div>
 
-            <div className="flex flex-col gap-2">
-              <p className="flex items-center gap-1.5 text-sm font-medium">
-                <Handshake className="size-4 text-muted-foreground" />
-                Recent access to your shares
-              </p>
-              {logs.length === 0 ? (
-                <p className="text-muted-foreground text-xs">
-                  No partner has accessed your shared catalog yet.
-                </p>
-              ) : (
-                <ul className="divide-y text-xs">
-                  {logs.slice(0, 8).map((entry) => (
-                    <li key={entry.id} className="flex items-center justify-between gap-2 py-2">
-                      <span className="truncate">{entry.partner_email}</span>
-                      <span className="text-muted-foreground shrink-0">
-                        {ACTION_LABELS[entry.action]} ·{" "}
-                        {new Date(entry.created_at).toLocaleDateString()}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          </>
+                          {!canResell ? null : product.linkedPartnerProductId ? (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <Button asChild size="sm" variant="ghost" className="h-7 text-xs">
+                                <Link href={`/dashboard/products/${product.linkedPartnerProductId}`}>In your catalog</Link>
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-7 gap-1 text-xs"
+                                disabled={busy || connectedStores.length === 0}
+                                title={connectedStores.length === 0 ? "Connect a store first" : undefined}
+                                onClick={() => openListing({ share, product })}
+                              >
+                                <Upload className="size-3" />
+                                List on a store…
+                              </Button>
+                            </div>
+                          ) : (
+                            <Button
+                              size="sm"
+                              className="h-7 gap-1 text-xs"
+                              disabled={busy}
+                              onClick={() => void addToCatalog(share, product)}
+                            >
+                              <Download className="size-3" />
+                              {busy ? "Adding…" : "Add to my catalog"}
+                            </Button>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </section>
+            );
+          })
         )}
       </CardContent>
+
+      <Dialog
+        open={listing !== null}
+        onOpenChange={(open) => {
+          if (!open && !busyKey) setListing(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          {listing ? (
+            <>
+              <DialogHeader>
+                <DialogTitle>List {listing.product.title} on a store?</DialogTitle>
+                <DialogDescription className="text-xs">
+                  This creates a live product on the store you pick, using your copy&apos;s details.
+                </DialogDescription>
+              </DialogHeader>
+              <div className="space-y-1.5">
+                <Label htmlFor="listing-store" className="text-xs">
+                  Store
+                </Label>
+                <select
+                  id="listing-store"
+                  value={listingStoreId}
+                  onChange={(e) => setListingStoreId(e.target.value)}
+                  className="h-8 w-full rounded-md border bg-background px-2.5 text-xs"
+                >
+                  {connectedStores.map((store) => (
+                    <option key={store.id} value={store.id}>
+                      {store.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <p className="text-muted-foreground text-xs">
+                Its stock follows your partner&apos;s and goes to the store automatically.
+              </p>
+              <DialogFooter>
+                <Button variant="outline" size="sm" disabled={busyKey !== null} onClick={() => setListing(null)}>
+                  Cancel
+                </Button>
+                <Button size="sm" disabled={busyKey !== null || !listingStoreId} onClick={() => void confirmListing()}>
+                  {busyKey ? "Listing…" : "List it"}
+                </Button>
+              </DialogFooter>
+            </>
+          ) : null}
+        </DialogContent>
+      </Dialog>
     </Card>
   );
 }
