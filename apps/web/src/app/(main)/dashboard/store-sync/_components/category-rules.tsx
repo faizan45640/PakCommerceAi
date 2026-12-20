@@ -1,10 +1,12 @@
 "use client";
 
 import * as React from "react";
-import { FolderSync, Plus, Trash2 } from "lucide-react";
+import Link from "next/link";
+import { ArrowRight, FolderSync, Plus, Trash2 } from "lucide-react";
 import type { Category, StoreSummary } from "@pakcommerce/shared";
 import { toast } from "sonner";
 
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ApiRequestError } from "@/lib/api/api-client";
@@ -16,88 +18,110 @@ import {
   type CategorySyncRule,
 } from "@/lib/api/stores";
 
+import { LevelTag } from "./level-tag";
+
 interface CategoryRulesCardProps {
   workspaceId: string;
   stores: StoreSummary[];
 }
 
+const selectClass = "h-8 min-w-0 max-w-full rounded-md border bg-background px-2.5 text-xs";
+
+/** Level 2: list new and edited products of a category on a store automatically. */
 export function CategoryRulesCard({ workspaceId, stores }: CategoryRulesCardProps) {
   const [categories, setCategories] = React.useState<Category[]>([]);
   const [rules, setRules] = React.useState<CategorySyncRule[]>([]);
+  const [loading, setLoading] = React.useState(true);
   const [selectedCat, setSelectedCat] = React.useState("");
   const [selectedStore, setSelectedStore] = React.useState("");
   const [saving, setSaving] = React.useState(false);
+  const [removingId, setRemovingId] = React.useState<string | null>(null);
 
   React.useEffect(() => {
     let ignore = false;
-    Promise.all([
-      fetchCategories(workspaceId).catch(() => []),
-      fetchCategorySyncRules(workspaceId).catch(() => []),
-    ]).then(([cats, rls]) => {
-      if (ignore) return;
-      setCategories(cats);
-      setRules(rls);
-      if (cats[0]) setSelectedCat(cats[0].id);
-    });
+    Promise.all([fetchCategories(workspaceId).catch(() => []), fetchCategorySyncRules(workspaceId).catch(() => [])])
+      .then(([cats, rls]) => {
+        if (ignore) return;
+        setCategories(cats);
+        setRules(rls);
+      })
+      .finally(() => {
+        if (!ignore) setLoading(false);
+      });
     return () => {
       ignore = true;
     };
   }, [workspaceId]);
 
-  // Default to the first store until the seller picks one.
+  // Default to the first option until the seller picks one.
+  const categoryId = selectedCat || categories[0]?.id || "";
   const storeId = selectedStore || stores[0]?.id || "";
 
-  const catName = (id: string) => categories.find((c) => c.id === id)?.name ?? "Category";
-  const storeName = (id: string) => stores.find((s) => s.id === id)?.name ?? "Store";
+  const catName = (id: string) => categories.find((c) => c.id === id)?.name ?? "A removed category";
+  const storeName = (id: string) => stores.find((s) => s.id === id)?.name ?? "a disconnected store";
 
   async function handleAddRule() {
-    if (!selectedCat || !storeId || saving) return;
+    if (!categoryId || !storeId || saving) return;
     setSaving(true);
     try {
-      const created = await saveCategorySyncRule({
-        workspaceId,
-        categoryId: selectedCat,
-        storeId,
-        autoPublish: true,
-      });
+      const created = await saveCategorySyncRule({ workspaceId, categoryId, storeId, autoPublish: true });
       setRules((prev) => [created, ...prev.filter((r) => r.id !== created.id)]);
-      toast.success("Category sync rule saved");
+      toast.success(`From now on, new and edited ${catName(categoryId)} products will be listed on ${storeName(storeId)}.`);
     } catch (err) {
-      toast.error(err instanceof ApiRequestError ? err.message : "Could not save rule.");
+      toast.error(err instanceof ApiRequestError ? err.message : "Could not save the rule.");
     } finally {
       setSaving(false);
     }
   }
 
-  async function handleDeleteRule(ruleId: string) {
+  async function handleDeleteRule(rule: CategorySyncRule) {
+    if (removingId) return;
+    setRemovingId(rule.id);
     try {
-      await deleteCategorySyncRule(workspaceId, ruleId);
-      setRules((prev) => prev.filter((r) => r.id !== ruleId));
-      toast.success("Category rule removed");
+      await deleteCategorySyncRule(workspaceId, rule.id);
+      setRules((prev) => prev.filter((r) => r.id !== rule.id));
+      toast.success(`Rule removed. Products already listed on ${storeName(rule.store_id)} stay listed.`);
     } catch (err) {
-      toast.error(err instanceof ApiRequestError ? err.message : "Could not remove rule.");
+      toast.error(err instanceof ApiRequestError ? err.message : "Could not remove the rule.");
+    } finally {
+      setRemovingId(null);
     }
   }
 
   return (
     <Card>
       <CardHeader className="pb-3">
+        <LevelTag level={2} label="Optional" />
         <CardTitle className="flex items-center gap-2 text-sm">
           <FolderSync className="size-4 text-muted-foreground" />
-          Category Sync Rules
+          Auto-list by category
         </CardTitle>
-        <CardDescription className="text-xs">
-          Automatically sync every product in a category to a store. You can still toggle off any single product on its
-          Product Detail page.
+        <CardDescription className="text-xs leading-relaxed">
+          When you add or edit a product in a category, we list it on the store you pick. From then on its stock
+          updates by itself (Level 1). Products already on that store are left as they are.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
-        {categories.length > 0 && stores.length > 0 ? (
-          <div className="flex flex-wrap items-center gap-2">
+        {loading ? (
+          <div className="h-9 animate-pulse rounded-md bg-muted" aria-busy="true" />
+        ) : stores.length === 0 ? (
+          <p className="text-muted-foreground text-xs">Connect a store first, then come back to add a rule.</p>
+        ) : categories.length === 0 ? (
+          <p className="text-muted-foreground text-xs">
+            You don&apos;t have any categories yet.{" "}
+            <Link href="/dashboard/products" className="font-medium text-foreground underline underline-offset-2">
+              Add one on the Products page
+            </Link>
+            .
+          </p>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="text-muted-foreground">When a product is in</span>
             <select
-              value={selectedCat}
+              aria-label="Category"
+              value={categoryId}
               onChange={(e) => setSelectedCat(e.target.value)}
-              className="h-8 rounded-md border bg-background px-2.5 text-xs"
+              className={selectClass}
             >
               {categories.map((c) => (
                 <option key={c.id} value={c.id}>
@@ -105,11 +129,12 @@ export function CategoryRulesCard({ workspaceId, stores }: CategoryRulesCardProp
                 </option>
               ))}
             </select>
-            <span className="text-muted-foreground text-xs">→</span>
+            <span className="text-muted-foreground">list it on</span>
             <select
+              aria-label="Store"
               value={storeId}
               onChange={(e) => setSelectedStore(e.target.value)}
-              className="h-8 rounded-md border bg-background px-2.5 text-xs"
+              className={selectClass}
             >
               {stores.map((s) => (
                 <option key={s.id} value={s.id}>
@@ -119,33 +144,44 @@ export function CategoryRulesCard({ workspaceId, stores }: CategoryRulesCardProp
             </select>
             <Button size="sm" className="h-8 gap-1 text-xs" disabled={saving} onClick={() => void handleAddRule()}>
               <Plus className="size-3.5" />
-              Add Rule
+              {saving ? "Saving…" : "Add rule"}
             </Button>
           </div>
-        ) : (
-          <p className="text-muted-foreground text-xs">
-            Add a category and connect a store to create automatic category sync rules.
-          </p>
         )}
 
+        {!loading && rules.length === 0 && stores.length > 0 && categories.length > 0 ? (
+          <p className="text-muted-foreground text-xs">
+            No rules yet. A new product is only listed on a store when you publish it from its product page.
+          </p>
+        ) : null}
+
         {rules.length > 0 ? (
-          <div className="divide-y divide-border rounded-lg border">
+          <ul className="divide-y divide-border rounded-lg border">
             {rules.map((rule) => (
-              <div key={rule.id} className="flex items-center justify-between px-3 py-2 text-xs">
-                <span>
-                  Sync all <strong>{catName(rule.category_id)}</strong> → <strong>{storeName(rule.store_id)}</strong>
+              <li key={rule.id} className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
+                <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+                  <strong className="truncate">{catName(rule.category_id)}</strong>
+                  <ArrowRight className="size-3 shrink-0 text-muted-foreground" aria-label="listed on" />
+                  <strong className="truncate">{storeName(rule.store_id)}</strong>
+                  {!rule.is_active ? (
+                    <Badge variant="outline" className="text-[10px]">
+                      Paused
+                    </Badge>
+                  ) : null}
                 </span>
                 <Button
                   size="icon"
                   variant="ghost"
-                  className="size-7 text-muted-foreground hover:text-destructive"
-                  onClick={() => void handleDeleteRule(rule.id)}
+                  className="size-7 shrink-0 text-muted-foreground hover:text-destructive"
+                  aria-label={`Remove the rule for ${catName(rule.category_id)} on ${storeName(rule.store_id)}`}
+                  disabled={removingId === rule.id}
+                  onClick={() => void handleDeleteRule(rule)}
                 >
                   <Trash2 className="size-3.5" />
                 </Button>
-              </div>
+              </li>
             ))}
-          </div>
+          </ul>
         ) : null}
       </CardContent>
     </Card>

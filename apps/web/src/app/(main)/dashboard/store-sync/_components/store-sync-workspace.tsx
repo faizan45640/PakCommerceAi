@@ -13,12 +13,11 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { fetchCurrentWorkspace } from "@/lib/api/products";
 import { fetchStores } from "@/lib/api/stores";
 
-import { CategoryRulesCard } from "./category-rules";
 import { ConnectStoreDialog } from "./connect-store-dialog";
 import { HowSyncWorks } from "./how-sync-works";
+import { RulesPanel } from "./rules-panel";
 import { SharedByYouCard } from "./shared-by-you";
 import { PartnerAccessLog } from "./shared-with-you";
-import { SyncGroupsCard } from "./stock-push-lists";
 import { StoresPanel } from "./stores-panel";
 import { STORE_SYNC_PATH, isStoreSyncTab, type StoreSyncTab } from "./store-sync-tabs";
 
@@ -136,8 +135,7 @@ export function StoreSyncWorkspace({ initialTab }: { initialTab: StoreSyncTab })
             </TabsContent>
 
             <TabsContent value="rules" className="flex flex-col gap-4">
-              <CategoryRulesCard workspaceId={workspaceId} stores={stores} />
-              <SyncGroupsCard workspaceId={workspaceId} stores={stores} />
+              <RulesPanel workspaceId={workspaceId} stores={stores} />
             </TabsContent>
 
             <TabsContent value="partners" className="flex flex-col gap-4">

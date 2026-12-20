@@ -2,12 +2,13 @@
 
 import * as React from "react";
 import { formatDistanceToNow } from "date-fns";
-import { ArrowUpDown, Layers, Plus, RefreshCw, Trash2 } from "lucide-react";
-import type { StoreSummary, SyncGroup } from "@pakcommerce/shared";
+import { ArrowUpFromLine, ChevronDown, ListChecks, Plus, Trash2 } from "lucide-react";
+import type { StoreSummary, SyncGroup, SyncGroupPushResult } from "@pakcommerce/shared";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
-import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
   Dialog,
   DialogContent,
@@ -23,21 +24,41 @@ import { fetchProductById, fetchProducts } from "@/lib/api/products";
 import { createSyncGroup, deleteSyncGroup, fetchSyncGroups, pushSyncGroup } from "@/lib/api/stores";
 import { cn } from "@/lib/utils";
 
+import { LevelTag } from "./level-tag";
+
 interface VariantOption {
   id: string;
   label: string;
 }
 
-interface SyncGroupsCardProps {
+interface StockPushListsProps {
   workspaceId: string;
   stores: StoreSummary[];
 }
 
-export function SyncGroupsCard({ workspaceId, stores }: SyncGroupsCardProps) {
+function plural(count: number, one: string, many = `${one}s`) {
+  return `${count} ${count === 1 ? one : many}`;
+}
+
+function pushMessage(name: string, result: SyncGroupPushResult): string {
+  if (result.failed > 0) {
+    const first = result.errors[0] ? ` First problem: ${result.errors[0]}` : "";
+    return `${name}: sent ${plural(result.updated, "item")}, ${result.failed} could not be sent.${first}`;
+  }
+  if (result.updated === 0) return `${name}: nothing to send. These items aren't listed on the chosen stores yet.`;
+  return `${name}: sent the current stock of ${plural(result.updated, "item")}.`;
+}
+
+/**
+ * Level 3: saved lists for re-sending stock by hand. Stock already goes out
+ * automatically, so this is folded away unless the seller already has lists.
+ */
+export function StockPushListsCard({ workspaceId, stores }: StockPushListsProps) {
   const [groups, setGroups] = React.useState<SyncGroup[]>([]);
   const [loading, setLoading] = React.useState(true);
+  const [expanded, setExpanded] = React.useState(false);
   const [busyId, setBusyId] = React.useState<string | null>(null);
-  const [open, setOpen] = React.useState(false);
+  const [dialogOpen, setDialogOpen] = React.useState(false);
 
   const [name, setName] = React.useState("");
   const [selectedStores, setSelectedStores] = React.useState<string[]>([]);
@@ -50,7 +71,9 @@ export function SyncGroupsCard({ workspaceId, stores }: SyncGroupsCardProps) {
     let ignore = false;
     fetchSyncGroups(workspaceId)
       .then((rows) => {
-        if (!ignore) setGroups(rows);
+        if (ignore) return;
+        setGroups(rows);
+        if (rows.length > 0) setExpanded(true);
       })
       .catch(() => {})
       .finally(() => {
@@ -61,9 +84,12 @@ export function SyncGroupsCard({ workspaceId, stores }: SyncGroupsCardProps) {
     };
   }, [workspaceId]);
 
+  const storeNames = (ids: string[]) =>
+    ids.map((id) => stores.find((s) => s.id === id)?.name ?? "a disconnected store").join(", ");
+
   async function openDialog() {
-    setOpen(true);
-    setSelectedStores(stores.filter((s) => s.provider !== "mock").map((s) => s.id));
+    setDialogOpen(true);
+    setSelectedStores(stores.map((s) => s.id));
     if (variantOptions.length > 0) return;
 
     setLoadingVariants(true);
@@ -75,16 +101,13 @@ export function SyncGroupsCard({ workspaceId, stores }: SyncGroupsCardProps) {
         for (const variant of product.variants) {
           options.push({
             id: variant.id,
-            label:
-              variant.title && variant.title !== "Default"
-                ? `${product.title} — ${variant.title}`
-                : product.title,
+            label: variant.title && variant.title !== "Default" ? `${product.title} — ${variant.title}` : product.title,
           });
         }
       }
       setVariantOptions(options);
     } catch {
-      toast.error("Could not load products for selection.");
+      toast.error("Could not load your products.");
     } finally {
       setLoadingVariants(false);
     }
@@ -104,15 +127,17 @@ export function SyncGroupsCard({ workspaceId, stores }: SyncGroupsCardProps) {
         name: name.trim(),
         storeIds: selectedStores,
         variantIds: selectedVariants,
-        pushOnOrderConfirm: true,
+        // Stock already goes out automatically on every change; a list never
+        // adds an automatic push of its own.
+        pushOnOrderConfirm: false,
       });
       setGroups((prev) => [created, ...prev]);
-      setOpen(false);
+      setDialogOpen(false);
       setName("");
       setSelectedVariants([]);
-      toast.success(`Sync group "${created.name}" created`);
+      toast.success(`"${created.name}" saved. Use "Send stock now" whenever you want to re-send it.`);
     } catch (err) {
-      toast.error(err instanceof ApiRequestError ? err.message : "Could not create sync group.");
+      toast.error(err instanceof ApiRequestError ? err.message : "Could not save the list.");
     } finally {
       setSaving(false);
     }
@@ -125,18 +150,14 @@ export function SyncGroupsCard({ workspaceId, stores }: SyncGroupsCardProps) {
       const result = await pushSyncGroup(workspaceId, group.id);
       setGroups((prev) =>
         prev.map((g) =>
-          g.id === group.id
-            ? { ...g, lastSyncedAt: new Date().toISOString(), lastSyncSummary: result.summary }
-            : g,
+          g.id === group.id ? { ...g, lastSyncedAt: new Date().toISOString(), lastSyncSummary: result.summary } : g,
         ),
       );
-      if (result.failed > 0) {
-        toast.warning(result.summary);
-      } else {
-        toast.success(result.summary);
-      }
+      const message = pushMessage(group.name, result);
+      if (result.failed > 0) toast.warning(message);
+      else toast.success(message);
     } catch (err) {
-      toast.error(err instanceof ApiRequestError ? err.message : "Could not push stock.");
+      toast.error(err instanceof ApiRequestError ? err.message : "Could not send stock.");
     } finally {
       setBusyId(null);
     }
@@ -148,126 +169,124 @@ export function SyncGroupsCard({ workspaceId, stores }: SyncGroupsCardProps) {
     try {
       await deleteSyncGroup(workspaceId, group.id);
       setGroups((prev) => prev.filter((g) => g.id !== group.id));
-      toast.success(`Removed "${group.name}"`);
+      toast.success(`Deleted "${group.name}". Automatic stock updates are not affected.`);
     } catch (err) {
-      toast.error(err instanceof ApiRequestError ? err.message : "Could not delete sync group.");
+      toast.error(err instanceof ApiRequestError ? err.message : "Could not delete the list.");
     } finally {
       setBusyId(null);
     }
   }
 
   return (
-    <Card>
-      <CardHeader className="pb-3">
-        <CardTitle className="flex items-center gap-2 text-sm">
-          <ArrowUpDown className="size-4 text-muted-foreground" />
-          Stock Sync Groups
-        </CardTitle>
-        <CardDescription className="text-xs">
-          Stock automatically syncs to all enabled linked stores when orders are confirmed or stock is
-          edited. Use groups for manual batch stock pushes.
-        </CardDescription>
-        <CardAction>
-          <Button
-            size="sm"
-            variant="outline"
-            className="h-7 gap-1 text-xs"
-            disabled={stores.length === 0}
-            onClick={() => void openDialog()}
-          >
-            <Plus className="size-3" />
-            New Group
-          </Button>
-        </CardAction>
-      </CardHeader>
+    <Collapsible open={expanded} onOpenChange={setExpanded}>
+      <Card>
+        <CardHeader className="pb-3">
+          <LevelTag level={3} label="Advanced" />
+          <CollapsibleTrigger className="flex w-full items-center justify-between gap-2 text-left">
+            <CardTitle className="flex items-center gap-2 text-sm">
+              <ListChecks className="size-4 text-muted-foreground" />
+              Manual stock lists
+              {groups.length > 0 ? <span className="font-normal text-muted-foreground">({groups.length})</span> : null}
+            </CardTitle>
+            <ChevronDown className={cn("size-4 text-muted-foreground transition-transform", expanded && "rotate-180")} />
+          </CollapsibleTrigger>
+          <CardDescription className="text-xs leading-relaxed">
+            You don&apos;t need these for everyday selling: stock already goes out by itself (Level 1). A list lets you
+            re-send the current stock of chosen products to chosen stores in one click, for example after a full stock
+            count or when a store was offline.
+          </CardDescription>
+        </CardHeader>
 
-      <CardContent>
-        {loading ? (
-          <div className="h-14 animate-pulse rounded-lg bg-muted" />
-        ) : groups.length === 0 ? (
-          <div className="flex flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed py-6 text-center">
-            <Layers className="size-5 text-muted-foreground/60" />
-            <p className="font-medium text-xs">No stock sync groups yet</p>
-            <p className="max-w-sm text-muted-foreground text-[11px]">
-              Create a group to batch-push Shopify &amp; WooCommerce stock in one click.
-            </p>
-          </div>
-        ) : (
-          <div className="flex flex-col divide-y divide-border">
-            {groups.map((group) => {
-              const busy = busyId === group.id;
-              return (
-                <div
-                  key={group.id}
-                  className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"
-                >
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-medium text-sm">{group.name}</span>
-                    </div>
-                    <p className="text-muted-foreground text-xs">
-                      {group.variantIds.length} option{group.variantIds.length === 1 ? "" : "s"} ·{" "}
-                      {group.storeIds.length} store{group.storeIds.length === 1 ? "" : "s"}
-                      {group.lastSyncedAt
-                        ? ` · Pushed ${formatDistanceToNow(new Date(group.lastSyncedAt), { addSuffix: true })}`
-                        : ""}
-                    </p>
-                    {group.lastSyncSummary ? (
-                      <p className="text-muted-foreground text-[11px]">{group.lastSyncSummary}</p>
-                    ) : null}
-                  </div>
+        <CollapsibleContent>
+          <CardContent className="space-y-3">
+            {loading ? (
+              <div className="h-14 animate-pulse rounded-lg bg-muted" />
+            ) : groups.length === 0 ? (
+              <p className="text-muted-foreground text-xs">No lists yet.</p>
+            ) : (
+              <ul className="flex flex-col divide-y divide-border">
+                {groups.map((group) => {
+                  const busy = busyId === group.id;
+                  return (
+                    <li key={group.id} className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
+                      <div className="min-w-0 space-y-0.5">
+                        <p className="font-medium text-sm">{group.name}</p>
+                        <p className="text-muted-foreground text-xs">
+                          {plural(group.variantIds.length, "item")} → {storeNames(group.storeIds)}
+                        </p>
+                        <p className="text-muted-foreground text-[11px]">
+                          {group.lastSyncedAt
+                            ? `Last sent ${formatDistanceToNow(new Date(group.lastSyncedAt), { addSuffix: true })}${
+                                group.lastSyncSummary ? ` · ${group.lastSyncSummary}` : ""
+                              }`
+                            : "Not sent yet"}
+                        </p>
+                      </div>
 
-                  <div className="flex items-center gap-1.5">
-                    <Button
-                      size="sm"
-                      className="h-7 gap-1 text-xs"
-                      disabled={busy}
-                      onClick={() => void handlePush(group)}
-                    >
-                      <RefreshCw className={cn("size-3", busy && "animate-spin")} />
-                      {busy ? "Pushing…" : "Push stock"}
-                    </Button>
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      className="size-7 text-muted-foreground hover:text-destructive"
-                      aria-label={`Delete ${group.name}`}
-                      disabled={busy}
-                      onClick={() => void handleDelete(group)}
-                    >
-                      <Trash2 className="size-3.5" />
-                    </Button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </CardContent>
+                      <div className="flex items-center gap-1.5">
+                        <Button size="sm" className="h-7 gap-1 text-xs" disabled={busy} onClick={() => void handlePush(group)}>
+                          <ArrowUpFromLine className={cn("size-3", busy && "animate-pulse")} />
+                          {busy ? "Sending…" : "Send stock now"}
+                        </Button>
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          className="size-7 text-muted-foreground hover:text-destructive"
+                          aria-label={`Delete ${group.name}`}
+                          disabled={busy}
+                          onClick={() => void handleDelete(group)}
+                        >
+                          <Trash2 className="size-3.5" />
+                        </Button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
 
-      <Dialog open={open} onOpenChange={setOpen}>
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7 gap-1 text-xs"
+              disabled={stores.length === 0}
+              onClick={() => void openDialog()}
+            >
+              <Plus className="size-3" />
+              New list
+            </Button>
+            {stores.length === 0 ? (
+              <p className="text-muted-foreground text-[11px]">Connect a store first.</p>
+            ) : null}
+          </CardContent>
+        </CollapsibleContent>
+      </Card>
+
+      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle>Create Stock Sync Group</DialogTitle>
+            <DialogTitle>New manual stock list</DialogTitle>
             <DialogDescription className="text-xs">
-              Pick the stores and product options whose stock should match PakCommerce.
+              Pick the products and stores. Nothing is sent until you press &quot;Send stock now&quot;.
             </DialogDescription>
           </DialogHeader>
 
           <form className="space-y-4" onSubmit={handleCreate}>
             <div className="space-y-1.5">
-              <Label htmlFor="sync-group-name" className="text-xs">Group name</Label>
+              <Label htmlFor="stock-list-name" className="text-xs">
+                List name
+              </Label>
               <Input
-                id="sync-group-name"
+                id="stock-list-name"
                 required
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="e.g. Lawn Suits — All Stores"
+                placeholder="e.g. Lawn suits"
               />
             </div>
 
             <div className="space-y-1.5">
-              <Label className="text-xs">Stores to update</Label>
+              <Label className="text-xs">Send to these stores</Label>
               <div className="flex flex-wrap gap-1.5">
                 {stores.map((store) => {
                   const selected = selectedStores.includes(store.id);
@@ -275,6 +294,7 @@ export function SyncGroupsCard({ workspaceId, stores }: SyncGroupsCardProps) {
                     <button
                       key={store.id}
                       type="button"
+                      aria-pressed={selected}
                       onClick={() => toggleId(selectedStores, store.id, setSelectedStores)}
                       className={cn(
                         "rounded-full border px-2.5 py-1 text-xs transition-colors",
@@ -292,16 +312,14 @@ export function SyncGroupsCard({ workspaceId, stores }: SyncGroupsCardProps) {
 
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
-                <Label className="text-xs">Products / options ({selectedVariants.length} selected)</Label>
+                <Label className="text-xs">Products ({selectedVariants.length} selected)</Label>
                 {variantOptions.length > 0 ? (
                   <button
                     type="button"
                     className="text-[11px] text-muted-foreground hover:text-foreground hover:underline"
                     onClick={() =>
                       setSelectedVariants(
-                        selectedVariants.length === variantOptions.length
-                          ? []
-                          : variantOptions.map((v) => v.id),
+                        selectedVariants.length === variantOptions.length ? [] : variantOptions.map((v) => v.id),
                       )
                     }
                   >
@@ -315,32 +333,29 @@ export function SyncGroupsCard({ workspaceId, stores }: SyncGroupsCardProps) {
                 <div className="max-h-48 space-y-1 overflow-y-auto rounded-lg border p-2">
                   {variantOptions.length === 0 ? (
                     <p className="py-4 text-center text-muted-foreground text-xs">
-                      Sync a store first to see products here.
+                      No products yet. Import them from a store or add them on the Products page.
                     </p>
                   ) : (
-                    variantOptions.map((opt) => {
-                      const selected = selectedVariants.includes(opt.id);
-                      return (
-                        <label
-                          key={opt.id}
-                          className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-xs hover:bg-muted/60"
-                        >
-                          <input
-                            type="checkbox"
-                            checked={selected}
-                            onChange={() => toggleId(selectedVariants, opt.id, setSelectedVariants)}
-                          />
-                          <span className="truncate">{opt.label}</span>
-                        </label>
-                      );
-                    })
+                    variantOptions.map((opt) => (
+                      <label
+                        key={opt.id}
+                        className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-xs hover:bg-muted/60"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={selectedVariants.includes(opt.id)}
+                          onChange={() => toggleId(selectedVariants, opt.id, setSelectedVariants)}
+                        />
+                        <span className="truncate">{opt.label}</span>
+                      </label>
+                    ))
                   )}
                 </div>
               )}
             </div>
 
             <DialogFooter>
-              <Button type="button" variant="outline" size="sm" onClick={() => setOpen(false)}>
+              <Button type="button" variant="outline" size="sm" onClick={() => setDialogOpen(false)}>
                 Cancel
               </Button>
               <Button
@@ -348,12 +363,12 @@ export function SyncGroupsCard({ workspaceId, stores }: SyncGroupsCardProps) {
                 size="sm"
                 disabled={saving || !name.trim() || selectedStores.length === 0 || selectedVariants.length === 0}
               >
-                {saving ? "Saving…" : "Save Group"}
+                {saving ? "Saving…" : "Save list"}
               </Button>
             </DialogFooter>
           </form>
         </DialogContent>
       </Dialog>
-    </Card>
+    </Collapsible>
   );
 }
