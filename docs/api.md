@@ -618,6 +618,110 @@ the database refuses both.
 
 ---
 
+## Approvals (T-093)
+
+AI and automation actions that must wait for the seller: confirming an AI draft order,
+changing stock, a risky courier booking, cancelling a shipment, and Rafiq's price and
+product edits. The rules are the T-091 contract (`packages/shared/src/approvals`); the
+storage and its guarantees are T-092 (`approval_requests`). Auth required on every
+endpoint. Every response wraps `ApprovalRequest` from `@pakcommerce/shared`.
+
+| Method and path | Does |
+|---|---|
+| `POST /api/v1/approvals` | Queue an action for the seller |
+| `GET /api/v1/approvals?workspaceId=` | List requests, newest first |
+| `GET /api/v1/approvals/:id?workspaceId=` | One request |
+| `POST /api/v1/approvals/:id/decision` | The seller approves or rejects |
+| `POST /api/v1/approvals/:id/execute` | Run an approved request again |
+| `POST /api/v1/approvals/expire` | Expire the workspace's overdue requests |
+
+### `POST /api/v1/approvals`
+
+`createApprovalRequestInputSchema`:
+
+```json
+{
+  "workspaceId": "…",
+  "requestedBy": "ai_copilot",
+  "action": {
+    "kind": "stock.update",
+    "variantId": "…",
+    "productTitle": "Lawn kurta",
+    "currentQuantity": 10,
+    "proposedQuantity": 6,
+    "reason": "Counted 6 on the shelf"
+  }
+}
+```
+
+- **The server works out the reasons** with `approvalRequirement`, reading what only the
+  database knows: the sales agent's auto-confirm setting for `order.confirm_ai_draft`, and
+  the customer's tags (`flagged`, `has_returns`) for courier actions.
+- An action no rule applies to (for example a prepaid courier booking, or `requestedBy:
+  "system"` changing stock) is refused with **400**: run it directly instead.
+- `requestedBy` is `ai_copilot`, `ai_sales_agent` or `system`, never `seller`.
+- **201** with the pending request. It expires 24 hours after it was made.
+- **404** when the workspace, or the order/product/variant the action changes, isn't the seller's.
+
+### `GET /api/v1/approvals`
+
+| Query | |
+|---|---|
+| `workspaceId` | **Required** |
+| `statuses` | Comma-separated: `pending` for the queue |
+| `limit` | 1–100, default 25 |
+| `cursor` | From the previous response's `nextCursor` |
+
+List envelope with `meta` and `nextCursor`. Overdue pending requests are expired first,
+so the queue never shows one as waiting past its deadline.
+
+### `POST /api/v1/approvals/:id/decision`
+
+`approvalDecisionInputSchema`: `{ "workspaceId": "…", "decision": "approve" | "reject", "note": "…" }`
+(note optional, up to 500 characters).
+
+Returns `ApprovalDecisionResult`: `{ request, execution }`.
+
+- The reviewer and decision time are recorded by the database from the signed-in seller.
+- **Reject**: `execution` is `null`.
+- **Approve**: the action's executor runs. `execution.outcome` is:
+  - `executed`: it ran; the request is `executed`.
+  - `failed`: it couldn't run; the request is `failed` and `message` says why.
+  - `not_run`: running this kind automatically isn't connected yet. The request stays
+    `approved`, nothing changed, and `message` tells the seller where to do it by hand.
+- **409** when the request was already decided, or expired before the seller approved it
+  (it is then marked `expired`).
+
+### `POST /api/v1/approvals/:id/execute`
+
+`{ "workspaceId": "…" }`. Runs an `approved` request's executor again (for example once its
+kind has a real executor). Same result as a decision. **409** unless the request is `approved`.
+
+### `POST /api/v1/approvals/expire`
+
+`{ "workspaceId": "…" }` → `{ "data": { "expired": 2 } }`. Marks pending requests past their
+deadline `expired` (with a 30-second margin, because the database refuses an early expiry
+and its clock may trail the server's). The list and decision endpoints already do this, so
+calling it is only needed by a scheduler.
+
+### Who does what
+
+| Step | Database client | Why |
+|---|---|---|
+| Create, read, approve, reject | The seller's token | The database records the reviewer from this session, so a decision is always the signed-in seller's |
+| Expire, record executed / failed | Service role (the system) | Only the system may make these moves (T-092); used only after the seller's own session has shown the request or workspace is theirs |
+
+### Not here yet
+
+| Gap | Detail |
+|---|---|
+| **Real executors** | Every action kind has a stub executor that returns `not_run` (`apps/api/src/approvals/approval-executors.ts`). Wiring one is replacing one entry in that map. A real executor must be safe to call twice, or claim the request first. |
+| **Callers** | Rafiq's tools and the sales agent don't create requests yet; they call `createApprovalRequest` once wired. |
+| **Background expiry** | No scheduled job; expiry happens on read and decision, or through `POST /expire`. |
+| **Duplicates** | Two pending requests for the same record are allowed. |
+
+---
+
 ## Rafiq (seller copilot) chats
 
 Seller-facing name is **Rafiq**. Routes and tables stay `copilot`. Auth required on every endpoint below.
