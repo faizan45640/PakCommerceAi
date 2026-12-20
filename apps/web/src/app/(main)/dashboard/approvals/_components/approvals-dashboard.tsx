@@ -17,6 +17,7 @@ import { fetchSalesAgentSettings, type SalesAgentSettings } from "@/lib/api/sale
 import { formatPkr } from "@/lib/currency";
 import { cn } from "@/lib/utils";
 
+import { AiActionsQueue } from "./ai-actions-queue";
 import { AutoApprovalRules } from "./auto-approval-rules";
 import { DraftOrdersQueue } from "./draft-orders-queue";
 import { HumanHandoffAlerts } from "./human-handoff-alerts";
@@ -34,6 +35,8 @@ export function ApprovalsDashboard() {
   const [isRefreshing, setIsRefreshing] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [tick, setTick] = React.useState(0);
+  /** Waiting AI requests, reported by the queue once it loads. */
+  const [aiWaiting, setAiWaiting] = React.useState<number | null>(null);
 
   const refresh = React.useCallback(() => setTick((value) => value + 1), []);
 
@@ -82,7 +85,7 @@ export function ApprovalsDashboard() {
     <div className="flex flex-col gap-5">
       <PageHeader
         title="Approvals"
-        description="Review draft orders, respond to AI handoffs, and manage order confirmation guardrails."
+        description="Approve or reject what the AI wants to change, review draft orders, and respond to AI handoffs."
         actions={
           <div className="flex items-center gap-2">
             <StatusBadge
@@ -188,8 +191,20 @@ export function ApprovalsDashboard() {
             </Card>
           </div>
 
-          <Tabs defaultValue="drafts" className="flex flex-col gap-4">
-            <TabsList className="w-fit gap-1">
+          <Tabs defaultValue="ai" className="flex flex-col gap-4">
+            {/* One row that swipes sideways on a phone, without a scrollbar squeezing the bar. */}
+            <TabsList className="max-w-full justify-start gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              <TabsTrigger value="ai" className="gap-1.5">
+                AI Requests
+                {aiWaiting ? (
+                  <Badge
+                    variant="secondary"
+                    className="h-4 min-w-4 rounded-full bg-amber-500/15 px-1 text-[10px] text-amber-700 tabular-nums dark:text-amber-300"
+                  >
+                    {aiWaiting}
+                  </Badge>
+                ) : null}
+              </TabsTrigger>
               <TabsTrigger value="drafts" className="gap-1.5">
                 Draft Orders
                 {data.drafts.meta.total > 0 ? (
@@ -213,6 +228,10 @@ export function ApprovalsDashboard() {
               </TabsTrigger>
               <TabsTrigger value="rules">Auto-Approval Rules</TabsTrigger>
             </TabsList>
+
+            <TabsContent value="ai" className="flex flex-col gap-4">
+              <AiActionsQueue workspaceId={data.workspaceId} refreshKey={tick} onWaitingCount={setAiWaiting} />
+            </TabsContent>
 
             <TabsContent value="drafts" className="flex flex-col gap-4">
               <DraftOrdersQueue
