@@ -11,7 +11,10 @@ import type {
 import { ConflictError, NotFoundError, ValidationError } from "../lib/http-errors.js";
 import { decodePageCursor, encodePageCursor } from "../lib/page-cursor.js";
 import type { SellerContext } from "./seller-context.js";
-import { pushProductEditsToConnectedStores } from "../stores/channel-control-service.js";
+import {
+  applyCategorySyncRules,
+  pushProductEditsToConnectedStores,
+} from "../stores/channel-control-service.js";
 import { buildSearchText } from "./product-search-text.js";
 import type { ProductListRow } from "./product-mapper.js";
 import { toProduct, toProductListItem } from "./product-mapper.js";
@@ -104,7 +107,11 @@ export async function createProduct(
     await auth.db.from("product_images").insert(imagesToInsert);
   }
 
-  return getProduct(auth, newProductId);
+  const created = await getProduct(auth, newProductId);
+  if (input.categoryIds.length > 0) {
+    void applyCategorySyncRules(auth, input.workspaceId, newProductId, input.categoryIds);
+  }
+  return created;
 }
 
 export async function getProduct(auth: SellerContext, id: string): Promise<Product> {
@@ -263,6 +270,9 @@ export async function updateProduct(
   }
 
   const updated = await getProduct(auth, id);
+  if (input.categoryIds !== undefined && input.categoryIds.length > 0) {
+    void applyCategorySyncRules(auth, updated.workspaceId, id, input.categoryIds);
+  }
   // Push title, description, status, or tag edits outbound to enabled connected stores (non-blocking).
   if (
     input.title !== undefined ||

@@ -1,16 +1,39 @@
+import { randomUUID } from "node:crypto";
+
 import { Queue, Worker, type Job } from "bullmq";
 import { Redis } from "ioredis";
 
 import { syncStoreProductsByService } from "../stores/store-service.js";
+import type { ProductEditPatch } from "../stores/outbound-sync.js";
 
 export const STORE_SYNC_QUEUE_NAME = "store-sync";
 
-export interface StoreSyncJobData {
+export interface StoreSyncJobInput {
   storeId: string;
   workspaceId: string;
   sellerId: string;
   triggeredBy: "manual" | "oauth" | "webhook";
 }
+
+export interface PushStockJobInput {
+  workspaceId: string;
+  variantIds: string[];
+  storeIds?: string[];
+  excludeStoreIds?: string[];
+  triggeredBy: "manual" | "order" | "adjustment" | "webhook";
+}
+
+export interface PushProductEditJobInput {
+  workspaceId: string;
+  productId: string;
+  patch: ProductEditPatch;
+  triggeredBy: "manual" | "webhook";
+}
+
+export type StoreSyncJobData =
+  | ({ kind: "sync-products" } & StoreSyncJobInput)
+  | ({ kind: "push-stock" } & PushStockJobInput)
+  | ({ kind: "push-product-edits" } & PushProductEditJobInput);
 
 export interface EnqueueStoreSyncResult {
   queued: boolean;
@@ -78,17 +101,49 @@ export function startStoreSyncWorker(): void {
   storeSyncWorker = new Worker<StoreSyncJobData>(
     STORE_SYNC_QUEUE_NAME,
     async (job: Job<StoreSyncJobData>) => {
-      const { storeId, workspaceId, sellerId, triggeredBy } = job.data;
+      const data = job.data;
       console.log(
-        `[bullmq:${STORE_SYNC_QUEUE_NAME}] processing job ${job.id} (${triggeredBy}) for store ${storeId}`,
+        `[bullmq:${STORE_SYNC_QUEUE_NAME}] processing job ${job.id} (${data.kind})`,
       );
-      const summary = await syncStoreProductsByService(storeId, workspaceId, sellerId);
-      return {
-        status: summary.log.status,
-        fetchedCount: summary.log.fetchedCount,
-        createdCount: summary.log.createdCount,
-        updatedCount: summary.log.updatedCount,
-      };
+
+      if (data.kind === "sync-products") {
+        const summary = await syncStoreProductsByService(
+          data.storeId,
+          data.workspaceId,
+          data.sellerId,
+        );
+        return {
+          status: summary.log.status,
+          fetchedCount: summary.log.fetchedCount,
+          createdCount: summary.log.createdCount,
+          updatedCount: summary.log.updatedCount,
+        };
+      }
+
+      if (data.kind === "push-stock") {
+        const { pushStockToStores } = await import("../stores/outbound-sync.js");
+        const result = await pushStockToStores({
+          workspaceId: data.workspaceId,
+          variantIds: data.variantIds,
+          ...(data.storeIds ? { storeIds: data.storeIds } : {}),
+          ...(data.excludeStoreIds ? { excludeStoreIds: data.excludeStoreIds } : {}),
+        });
+        if (result.failed > 0) {
+          throw new Error(`Outbound stock push failed for ${result.failed} link(s).`);
+        }
+        return result;
+      }
+
+      const { pushProductEditsToStores } = await import("../stores/outbound-sync.js");
+      const result = await pushProductEditsToStores({
+        workspaceId: data.workspaceId,
+        productId: data.productId,
+        patch: data.patch,
+      });
+      if (result.failed > 0) {
+        throw new Error(`Outbound product edit push failed for ${result.failed} store(s).`);
+      }
+      return result;
     },
     {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -108,15 +163,52 @@ export function startStoreSyncWorker(): void {
 }
 
 /**
- * Enqueues a background store sync job with deduplication by store ID while active.
+ * Enqueues a product import with deduplication by store while a run is active.
+ * Completed/failed jobs are cleared so a manual re-run is accepted.
  * Returns `{ queued: false }` when `REDIS_URL` is unset so callers can run inline.
  */
-export async function enqueueStoreSync(data: StoreSyncJobData): Promise<EnqueueStoreSyncResult> {
+export async function enqueueStoreSync(input: StoreSyncJobInput): Promise<EnqueueStoreSyncResult> {
   const queue = getOrCreateQueue();
   if (!queue) return { queued: false, jobId: null };
 
-  const jobId = `sync-${data.storeId}-${Date.now()}`;
-  const job = await queue.add("sync-products", data, { jobId });
+  const jobId = `sync-${input.storeId}`;
+  const existing = await queue.getJob(jobId);
+  if (existing) {
+    const state = await existing.getState();
+    if (state === "completed" || state === "failed") {
+      await existing.remove().catch(() => undefined);
+    } else {
+      return { queued: true, jobId };
+    }
+  }
+
+  const job = await queue.add(
+    "sync-products",
+    { kind: "sync-products", ...input },
+    { jobId },
+  );
+  return { queued: true, jobId: job.id ?? jobId };
+}
+
+export async function enqueuePushStockJob(input: PushStockJobInput): Promise<EnqueueStoreSyncResult> {
+  const queue = getOrCreateQueue();
+  if (!queue) return { queued: false, jobId: null };
+  const jobId = `push-stock-${randomUUID()}`;
+  const job = await queue.add("push-stock", { kind: "push-stock", ...input }, { jobId });
+  return { queued: true, jobId: job.id ?? jobId };
+}
+
+export async function enqueueProductEditJob(
+  input: PushProductEditJobInput,
+): Promise<EnqueueStoreSyncResult> {
+  const queue = getOrCreateQueue();
+  if (!queue) return { queued: false, jobId: null };
+  const jobId = `push-product-edits-${randomUUID()}`;
+  const job = await queue.add(
+    "push-product-edits",
+    { kind: "push-product-edits", ...input },
+    { jobId },
+  );
   return { queued: true, jobId: job.id ?? jobId };
 }
 

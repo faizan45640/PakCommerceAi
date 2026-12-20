@@ -8,10 +8,7 @@ import type {
 import {
   buildCredentialHint,
   createStoreConnector,
-  decryptStoreCredentials,
-  encryptStoreCredentials,
   StoreConnectorError,
-  type CreateStoreConnectorOptions,
   type NormalizedExternalProduct,
   type StoreCredentials,
 } from "@pakcommerce/integrations/stores";
@@ -20,6 +17,13 @@ import { ConflictError, NotFoundError, ValidationError } from "../lib/http-error
 import { createApiSupabaseAdminClient } from "../lib/supabase.js";
 import type { SellerContext } from "../middleware/seller-context.js";
 import { createProduct } from "../products/product-service.js";
+import { buildShopifyConnectorOptions } from "./connector-options.js";
+import {
+  createStoreCredentialsSecret,
+  deleteVaultSecret,
+  readStoreCredentialsSecret,
+} from "./credential-vault.js";
+import { setStoreStock } from "./store-stock.js";
 
 const STORE_PUBLIC_COLUMNS =
   "id, workspace_id, provider, name, store_url, status, credential_hint, product_count, variant_count, order_count, last_synced_at, last_sync_error, created_at, updated_at";
@@ -134,47 +138,20 @@ async function assertStoreOwned(auth: SellerContext, workspaceId: string, storeI
   return data as StoreRow;
 }
 
-async function loadEncryptedCredentials(storeId: string, workspaceId: string): Promise<StoreCredentials> {
+async function loadStoreCredentials(storeId: string, workspaceId: string): Promise<StoreCredentials> {
   const admin = createApiSupabaseAdminClient();
   const { data, error } = await untyped(admin)
     .from("connected_stores")
-    .select("credentials_enc")
+    .select("credentials_secret_id")
     .eq("id", storeId)
     .eq("workspace_id", workspaceId)
     .maybeSingle();
   if (error) throw new Error(error.message, { cause: error });
-  if (!data?.credentials_enc) throw new NotFoundError("Store credentials not found.");
-  return decryptStoreCredentials(data.credentials_enc as string);
+  if (!data?.credentials_secret_id) throw new NotFoundError("Store credentials not found.");
+  return readStoreCredentialsSecret(data.credentials_secret_id as string);
 }
 
-/** Provides Shopify 2026 expiring-token refresh wiring that persists rotated tokens encrypted. */
-export function buildShopifyConnectorOptions(
-  storeId: string,
-  workspaceId: string,
-): CreateStoreConnectorOptions {
-  const clientId = process.env.SHOPIFY_CLIENT_ID?.trim() || "";
-  const clientSecret = process.env.SHOPIFY_CLIENT_SECRET?.trim() || "";
-  if (!clientId || !clientSecret) return {};
-
-  return {
-    shopify: {
-      oauthConfig: { clientId, clientSecret },
-      onCredentialsRefreshed: async (nextCredentials) => {
-        const nextPayload: StoreCredentials = { provider: "shopify", credentials: nextCredentials };
-        const admin = createApiSupabaseAdminClient();
-        await untyped(admin)
-          .from("connected_stores")
-          .update({
-            credentials_enc: encryptStoreCredentials(nextPayload),
-            credential_hint: buildCredentialHint(nextPayload),
-            updated_at: new Date().toISOString(),
-          })
-          .eq("id", storeId)
-          .eq("workspace_id", workspaceId);
-      },
-    },
-  };
-}
+export { buildShopifyConnectorOptions } from "./connector-options.js";
 
 export async function listStores(auth: SellerContext, workspaceId: string): Promise<StoreSummary[]> {
   const { data, error } = await untyped(auth.db)
@@ -221,9 +198,23 @@ export async function connectStore(auth: SellerContext, input: ConnectStoreInput
   const connector = createStoreConnector(input.storeUrl, payload);
   const info = await connector.verifyConnection().catch(handleConnectorError);
 
-  const credentialsEnc = encryptStoreCredentials(payload);
+  if (
+    (input.provider === "shopify" || input.provider === "woocommerce") &&
+    info.currency !== "PKR"
+  ) {
+    throw new ValidationError(
+      "Only stores whose currency is PKR can be connected (store currency: " +
+        (info.currency ?? "unknown") +
+        ").",
+    );
+  }
+
   const credentialHint = buildCredentialHint(payload);
   const name = input.name?.trim() || info.storeName || input.provider;
+  const credentialsSecretId = await createStoreCredentialsSecret(
+    payload,
+    `store:${input.workspaceId}:${input.provider}:${input.storeUrl}:credentials`,
+  );
 
   const { data, error } = await untyped(auth.db)
     .from("connected_stores")
@@ -234,7 +225,7 @@ export async function connectStore(auth: SellerContext, input: ConnectStoreInput
       name,
       store_url: input.storeUrl,
       status: "connected",
-      credentials_enc: credentialsEnc,
+      credentials_secret_id: credentialsSecretId,
       credential_hint: credentialHint,
       last_sync_error: null,
     })
@@ -242,6 +233,7 @@ export async function connectStore(auth: SellerContext, input: ConnectStoreInput
     .single();
 
   if (error) {
+    await deleteVaultSecret(credentialsSecretId).catch(() => undefined);
     if (error.code === "23505") {
       throw new ConflictError("This store URL is already connected for this provider.");
     }
@@ -256,7 +248,7 @@ export async function testStoreConnection(
   storeId: string,
 ): Promise<StoreSummary> {
   const store = await assertStoreOwned(auth, workspaceId, storeId);
-  const payload = await loadEncryptedCredentials(storeId, workspaceId);
+  const payload = await loadStoreCredentials(storeId, workspaceId);
   const connector = createStoreConnector(
     store.store_url,
     payload,
@@ -301,37 +293,6 @@ export async function disconnectStore(
 function buildImportErrorSummary(errors: string[]): string | null {
   if (errors.length === 0) return null;
   return errors.slice(0, 5).join(" | ").slice(0, 1000);
-}
-
-async function recordSyncStockMovement(params: {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  db: any;
-  workspaceId: string;
-  sellerId: string;
-  productId: string;
-  variantId: string;
-  beforeQty: number;
-  afterQty: number;
-  provider: StoreProvider;
-}): Promise<void> {
-  if (params.beforeQty === params.afterQty) return;
-  const label =
-    params.provider === "shopify"
-      ? "Shopify"
-      : params.provider === "woocommerce"
-        ? "WooCommerce"
-        : "Demo Store";
-  await params.db.from("stock_movements").insert({
-    workspace_id: params.workspaceId,
-    seller_id: params.sellerId,
-    product_id: params.productId,
-    variant_id: params.variantId,
-    reason: "correction",
-    quantity_delta: params.afterQty - params.beforeQty,
-    before_quantity_on_hand: params.beforeQty,
-    after_quantity_on_hand: params.afterQty,
-    note: `Stock synced from ${label}`,
-  });
 }
 
 async function upsertPrimaryProductImage(
@@ -426,6 +387,12 @@ async function upsertExternalProduct(
 
       const nextQty = ext.trackInventory ? Math.max(0, ext.quantityOnHand ?? 0) : null;
       const beforeQty = qtyById.get(variantId) ?? null;
+      const providerLabel =
+        store.provider === "shopify"
+          ? "Shopify"
+          : store.provider === "woocommerce"
+            ? "WooCommerce"
+            : "Demo Store";
 
       await untyped(auth.db)
         .from("product_variants")
@@ -435,21 +402,18 @@ async function upsertExternalProduct(
           price_amount_minor: ext.priceAmountMinor,
           compare_at_price_amount_minor: ext.compareAtAmountMinor,
           track_inventory: ext.trackInventory,
-          quantity_on_hand: nextQty,
         })
         .eq("id", variantId)
         .eq("workspace_id", store.workspace_id);
 
-      if (ext.trackInventory && nextQty !== null && beforeQty !== null && beforeQty !== nextQty) {
-        await recordSyncStockMovement({
-          db: untyped(auth.db),
+      if (ext.trackInventory && nextQty !== null && beforeQty !== nextQty) {
+        await setStoreStock({
           workspaceId: store.workspace_id,
-          sellerId: auth.sellerId,
-          productId,
           variantId,
-          beforeQty,
-          afterQty: nextQty,
-          provider: store.provider,
+          targetQuantity: nextQty,
+          performedBy: auth.sellerId,
+          note: `Stock synced from ${providerLabel}`,
+          ensureTracked: true,
         });
       }
 
@@ -457,6 +421,7 @@ async function upsertExternalProduct(
         .from("product_external_links")
         .update({
           external_inventory_item_id: ext.inventoryItemId ?? null,
+          last_synced_qty: ext.trackInventory ? nextQty : null,
           last_synced_at: nowIso,
           updated_at: nowIso,
         })
@@ -501,6 +466,7 @@ async function upsertExternalProduct(
           product_id: match.product_id,
           variant_id: match.id,
           sync_enabled: true,
+          last_synced_qty: ext.trackInventory ? Math.max(0, ext.quantityOnHand ?? 0) : null,
           last_synced_at: nowIso,
         };
       })
@@ -565,6 +531,8 @@ async function upsertExternalProduct(
         external_inventory_item_id: ext.inventoryItemId ?? null,
         product_id: created.id,
         variant_id: variant.id,
+        sync_enabled: true,
+        last_synced_qty: ext.trackInventory ? Math.max(0, ext.quantityOnHand ?? 0) : null,
         last_synced_at: nowIso,
       };
     })
@@ -599,7 +567,7 @@ export async function syncStoreProducts(
   storeId: string,
 ): Promise<StoreImportSummary> {
   const store = await assertStoreOwned(auth, workspaceId, storeId);
-  const payload = await loadEncryptedCredentials(storeId, workspaceId);
+  const payload = await loadStoreCredentials(storeId, workspaceId);
   const connector = createStoreConnector(
     store.store_url,
     payload,

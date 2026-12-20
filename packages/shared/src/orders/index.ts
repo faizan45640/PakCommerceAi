@@ -25,7 +25,7 @@ export const orderChannelValues = [
 export const orderPaymentMethodValues = ["cod", "prepaid"] as const;
 
 /** Where an order was created: dashboard/REST, the seller copilot, or the WhatsApp sales agent. */
-export const orderCreatedViaValues = ["manual", "copilot", "whatsapp_ai"] as const;
+export const orderCreatedViaValues = ["manual", "copilot", "whatsapp_ai", "store_webhook"] as const;
 
 export const orderSortValues = [
   "newest",

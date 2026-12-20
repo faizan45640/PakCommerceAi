@@ -5,7 +5,6 @@ import {
   buildCredentialHint,
   buildShopifyAuthorizeUrl,
   createStoreConnector,
-  encryptStoreCredentials,
   exchangeShopifyCodeForToken,
   normalizeShopifyShopDomain,
   registerShopifyWebhooks,
@@ -22,6 +21,11 @@ import { NotFoundError, ValidationError } from "../lib/http-errors.js";
 import { createApiSupabaseAdminClient } from "../lib/supabase.js";
 import type { SellerContext } from "../middleware/seller-context.js";
 import { enqueueStoreSync } from "../queue/store-sync-queue.js";
+import {
+  createStoreCredentialsSecret,
+  deleteVaultSecret,
+  updateStoreCredentialsSecret,
+} from "./credential-vault.js";
 import { syncStoreProductsByService } from "./store-service.js";
 
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
@@ -243,9 +247,31 @@ export async function completeShopifyOAuthCallback(
     );
   }
 
-  const credentialsEnc = encryptStoreCredentials(payload);
   const credentialHint = buildCredentialHint(payload);
   const storeName = info.storeName || shop;
+  const secretName = `store:${verified.workspace_id}:shopify:${storeUrl}:credentials`;
+
+  const { data: existingStore, error: existingErr } = await untyped(admin)
+    .from("connected_stores")
+    .select("id, credentials_secret_id")
+    .eq("workspace_id", verified.workspace_id)
+    .eq("provider", "shopify")
+    .eq("store_url", storeUrl)
+    .maybeSingle();
+  if (existingErr) throw new Error(existingErr.message, { cause: existingErr });
+
+  const existingSecretId =
+    ((existingStore as { credentials_secret_id: string | null } | null)?.credentials_secret_id) ??
+    null;
+  let credentialsSecretId: string;
+  let createdSecret = false;
+  if (existingSecretId) {
+    credentialsSecretId = existingSecretId;
+    await updateStoreCredentialsSecret(credentialsSecretId, payload, secretName);
+  } else {
+    credentialsSecretId = await createStoreCredentialsSecret(payload, secretName);
+    createdSecret = true;
+  }
 
   const { data: savedStore, error: upsertErr } = await untyped(admin)
     .from("connected_stores")
@@ -257,7 +283,7 @@ export async function completeShopifyOAuthCallback(
         name: storeName,
         store_url: storeUrl,
         status: "connected",
-        credentials_enc: credentialsEnc,
+        credentials_secret_id: credentialsSecretId,
         credential_hint: credentialHint,
         last_sync_error: null,
         updated_at: nowIso,
@@ -267,7 +293,10 @@ export async function completeShopifyOAuthCallback(
     .select("id")
     .single();
 
-  if (upsertErr) throw new Error(upsertErr.message, { cause: upsertErr });
+  if (upsertErr) {
+    if (createdSecret) await deleteVaultSecret(credentialsSecretId).catch(() => undefined);
+    throw new Error(upsertErr.message, { cause: upsertErr });
+  }
   const storeId = (savedStore as { id: string }).id;
 
   // Register webhooks (best-effort; Shopify requires HTTPS so localhost HTTP may skip cleanly).

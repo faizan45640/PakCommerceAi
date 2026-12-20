@@ -6,6 +6,7 @@ describe("createdViaBadge", () => {
   it("labels AI and copilot orders only", () => {
     expect(createdViaBadge("whatsapp_ai")).toEqual({ label: "Placed by AI · WhatsApp", tone: "success" });
     expect(createdViaBadge("copilot")?.label).toBe("Copilot");
+    expect(createdViaBadge("store_webhook")).toEqual({ label: "Connected store", tone: "neutral" });
     expect(createdViaBadge("manual")).toBeNull();
     expect(createdViaBadge(undefined)).toBeNull();
   });

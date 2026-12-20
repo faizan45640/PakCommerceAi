@@ -5,7 +5,7 @@ import type { ShopifyCredentials } from "@pakcommerce/shared";
 import { StoreConnectorError } from "./types.js";
 
 export const SHOPIFY_DEFAULT_API_VERSION = "2026-01";
-export const SHOPIFY_DEFAULT_SCOPES = "read_products,read_inventory,write_inventory,read_locations,read_orders";
+export const SHOPIFY_DEFAULT_SCOPES = "read_products,write_products,read_inventory,write_inventory,read_locations,read_orders";
 export const SHOPIFY_REQUIRED_WEBHOOK_TOPICS = [
   "inventory_levels/update",
   "orders/create",

@@ -414,7 +414,7 @@ export function ConnectedStores() {
           <DialogHeader>
             <DialogTitle>Connect a store</DialogTitle>
             <DialogDescription className="text-xs">
-              Credentials are verified live, encrypted at rest with AES-256-GCM, and never sent back to the browser.
+              Credentials are verified live, kept in Supabase Vault, and never sent back to the browser.
             </DialogDescription>
           </DialogHeader>
 
