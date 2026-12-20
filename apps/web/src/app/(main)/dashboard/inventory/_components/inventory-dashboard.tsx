@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { LoadingState } from "@/components/dashboard/loading-state";
 import { PageHeader } from "@/components/dashboard/page-header";
+import { StockConflictsCard } from "@/components/store-sync/stock-conflicts-card";
 import { fetchStockMovements, type StockMovementListResult } from "@/lib/api/inventory";
 import { fetchProducts, fetchCurrentWorkspace } from "@/lib/api/products";
 import { fetchStores, syncStoreProducts } from "@/lib/api/stores";
@@ -17,7 +18,6 @@ import { fetchStores, syncStoreProducts } from "@/lib/api/stores";
 import { InventoryKpiCards } from "./inventory-kpi-cards";
 import { InventoryStockLevels } from "./inventory-stock-levels";
 import { LowStockAlerts } from "./low-stock-alerts";
-import { OversellingFlags } from "./overselling-flags";
 import { StockHistory } from "./stock-history";
 import { SyncStatus } from "./sync-status";
 
@@ -192,7 +192,14 @@ export function InventoryDashboard() {
               <LowStockAlerts items={data.lowStockItems} total={data.lowStockTotal} />
             </div>
             <div className="xl:col-span-6">
-              <OversellingFlags />
+              <StockConflictsCard
+                workspaceId={data.workspaceId}
+                className="h-full"
+                onResolved={(resolution) => {
+                  // Keeping the store's number changed PakCommerce stock: reload the counts.
+                  if (resolution === "keep_store") refresh();
+                }}
+              />
             </div>
           </div>
 

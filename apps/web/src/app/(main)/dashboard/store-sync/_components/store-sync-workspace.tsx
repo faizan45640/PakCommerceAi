@@ -8,10 +8,11 @@ import { toast } from "sonner";
 import { LoadingState } from "@/components/dashboard/loading-state";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { Button } from "@/components/ui/button";
+import { StockConflictsCard } from "@/components/store-sync/stock-conflicts-card";
 import { Card, CardContent } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { fetchCurrentWorkspace } from "@/lib/api/products";
-import { fetchStores } from "@/lib/api/stores";
+import { fetchStockConflicts, fetchStores } from "@/lib/api/stores";
 
 import { ConnectStoreDialog } from "./connect-store-dialog";
 import { HowSyncWorks } from "./how-sync-works";
@@ -56,6 +57,7 @@ export function StoreSyncWorkspace({ initialTab }: { initialTab: StoreSyncTab })
   const [error, setError] = React.useState<string | null>(null);
   const [connectOpen, setConnectOpen] = React.useState(false);
   const [attempt, setAttempt] = React.useState(0);
+  const [conflictCount, setConflictCount] = React.useState(0);
 
   useConnectRedirectToast();
 
@@ -66,10 +68,15 @@ export function StoreSyncWorkspace({ initialTab }: { initialTab: StoreSyncTab })
       setError(null);
       try {
         const workspace = await fetchCurrentWorkspace();
-        const nextStores = await fetchStores(workspace.id);
+        const [nextStores, conflicts] = await Promise.all([
+          fetchStores(workspace.id),
+          // The tab badge must show even when the page opens on another tab.
+          fetchStockConflicts(workspace.id).catch(() => []),
+        ]);
         if (ignore) return;
         setWorkspaceId(workspace.id);
         setStores(nextStores);
+        setConflictCount(conflicts.length);
       } catch (err) {
         if (!ignore) setError(err instanceof Error ? err.message : "Could not load your stores.");
       } finally {
@@ -120,12 +127,23 @@ export function StoreSyncWorkspace({ initialTab }: { initialTab: StoreSyncTab })
 
           <Tabs value={tab} onValueChange={changeTab} className="flex flex-col gap-4">
             <TabsList className="w-fit gap-1">
-              <TabsTrigger value="stores">Stores</TabsTrigger>
+              <TabsTrigger value="stores" className="gap-1.5">
+                Stores
+                {conflictCount > 0 ? (
+                  <span
+                    className="rounded-full bg-amber-500/20 px-1.5 text-[10px] text-amber-800 tabular-nums dark:text-amber-200"
+                    aria-label={`${conflictCount} stock ${conflictCount === 1 ? "conflict needs" : "conflicts need"} your decision`}
+                  >
+                    {conflictCount}
+                  </span>
+                ) : null}
+              </TabsTrigger>
               <TabsTrigger value="rules">Rules</TabsTrigger>
               <TabsTrigger value="partners">Partners</TabsTrigger>
             </TabsList>
 
             <TabsContent value="stores" className="flex flex-col gap-4">
+              <StockConflictsCard workspaceId={workspaceId} hideWhenEmpty onCountChange={setConflictCount} />
               <StoresPanel
                 workspaceId={workspaceId}
                 stores={stores}

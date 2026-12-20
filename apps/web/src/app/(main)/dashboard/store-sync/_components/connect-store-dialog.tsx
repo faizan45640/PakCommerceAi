@@ -19,7 +19,7 @@ import { ApiRequestError } from "@/lib/api/api-client";
 import { connectStore, startShopifyOAuth, startWooCommerceOAuth } from "@/lib/api/stores";
 import { cn } from "@/lib/utils";
 
-import { PROVIDER_LABELS, ProviderIcon } from "./store-provider";
+import { PROVIDER_LABELS, ProviderIcon } from "@/components/store-sync/store-provider";
 
 interface ConnectStoreDialogProps {
   workspaceId: string;
