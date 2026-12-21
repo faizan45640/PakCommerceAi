@@ -46,6 +46,8 @@ import {
 } from "@/lib/api/products";
 import { fetchStores, publishProductToStoreApi } from "@/lib/api/stores";
 import { formatPkr, paisaToPkr, pkrToPaisa } from "@/lib/currency";
+import { cn } from "@/lib/utils";
+import { PROVIDER_LABELS, ProviderIcon } from "@/components/store-sync/store-provider";
 import { ChannelSyncCard } from "../[id]/_components/channel-sync-card";
 
 import { CategorySelector } from "./category-selector";
@@ -996,29 +998,44 @@ export function ProductForm({ mode, productId }: ProductFormProps) {
                 </p>
               </CardHeader>
               <CardContent className="space-y-2 pt-0">
-                {connectedStores.map((store) => (
-                  <label
-                    key={store.id}
-                    className="flex cursor-pointer items-center gap-2.5 rounded-md border px-3 py-2 text-xs hover:bg-muted/40"
-                  >
-                    <Checkbox
-                      checked={selectedStoreIds.includes(store.id)}
-                      onCheckedChange={(checked) => {
-                        setSelectedStoreIds((prev) =>
-                          checked
-                            ? [...new Set([...prev, store.id])]
-                            : prev.filter((id) => id !== store.id),
-                        );
-                      }}
-                    />
-                    <div className="min-w-0">
-                      <p className="truncate font-medium">{store.name}</p>
-                      <p className="text-[11px] text-muted-foreground capitalize">
-                        {store.provider}
-                      </p>
-                    </div>
-                  </label>
-                ))}
+                {connectedStores.map((store) => {
+                  const checked = selectedStoreIds.includes(store.id);
+                  return (
+                    <label
+                      key={store.id}
+                      className={cn(
+                        "flex cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2.5 text-xs transition-colors",
+                        checked
+                          ? store.provider === "shopify"
+                            ? "border-emerald-600/50 bg-emerald-500/10"
+                            : store.provider === "woocommerce"
+                              ? "border-violet-600/50 bg-violet-500/10"
+                              : "border-sky-600/50 bg-sky-500/10"
+                          : "hover:bg-muted/40",
+                      )}
+                    >
+                      <Checkbox
+                        checked={checked}
+                        onCheckedChange={(next) => {
+                          setSelectedStoreIds((prev) =>
+                            next
+                              ? [...new Set([...prev, store.id])]
+                              : prev.filter((id) => id !== store.id),
+                          );
+                        }}
+                      />
+                      <div className="flex size-7 shrink-0 items-center justify-center rounded-md border bg-background">
+                        <ProviderIcon provider={store.provider} className="size-3.5" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="truncate font-medium">{store.name}</p>
+                        <p className="text-[11px] text-muted-foreground">
+                          {PROVIDER_LABELS[store.provider]}
+                        </p>
+                      </div>
+                    </label>
+                  );
+                })}
               </CardContent>
             </Card>
           ) : null}
