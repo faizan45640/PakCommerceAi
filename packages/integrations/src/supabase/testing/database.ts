@@ -334,6 +334,63 @@ export async function insertOrderStatusHistory(
 }
 
 /**
+ * Inserts an approval request as whoever the connection currently is: the
+ * table owner (the system) by default, or a seller when called inside
+ * `asUser`. The entity is derived from the action, as approvalEntityOf does.
+ *
+ * `overrides.createdAt` / `expiresAt` let a test arrange an already-expired
+ * request; a seller session ignores them (the insert trigger sets both).
+ */
+export async function insertApprovalRequest(
+  client: Client,
+  seller: Seller,
+  action: { kind: string } & Record<string, unknown>,
+  overrides: Record<string, unknown> = {},
+): Promise<string> {
+  const entityType =
+    action.kind === "stock.update" || action.kind === "product.update_price"
+      ? "product_variant"
+      : action.kind === "product.update_product"
+        ? "product"
+        : "order";
+  const entityId =
+    entityType === "product_variant"
+      ? action.variantId
+      : entityType === "product"
+        ? action.productId
+        : action.orderId;
+
+  const {
+    rows: [request],
+  } = await client.query<{ id: string }>(
+    `insert into public.approval_requests
+       (workspace_id, seller_id, requested_by, action_kind, action,
+        entity_type, entity_id, reasons, status, created_at, expires_at)
+     values ($1, $2, $3::public.approval_requester, $4::public.approval_action_kind, $5::jsonb,
+             $6::public.approval_entity_type, $7, $8::public.approval_reason[],
+             coalesce($9, 'pending')::public.approval_status,
+             coalesce($10::timestamptz, now()),
+             coalesce($11::timestamptz, now() + interval '24 hours'))
+     returning id`,
+    [
+      overrides.workspaceId ?? seller.workspaceId,
+      overrides.sellerId ?? seller.sellerId,
+      overrides.requestedBy ?? "ai_copilot",
+      overrides.actionKind ?? action.kind,
+      JSON.stringify(action),
+      overrides.entityType ?? entityType,
+      overrides.entityId ?? entityId,
+      overrides.reasons ?? ["ai_changes_stock"],
+      overrides.status ?? null,
+      overrides.createdAt ?? null,
+      overrides.expiresAt ?? null,
+    ],
+  );
+
+  return request.id;
+}
+
+/**
  * Runs `body` as an authenticated Supabase user, so RLS policies apply and
  * `auth.uid()` returns `userId`.
  *

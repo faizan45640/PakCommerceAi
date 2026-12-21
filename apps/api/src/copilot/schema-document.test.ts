@@ -88,6 +88,9 @@ function migrationTables(): Set<string> {
  * (a buyer can write instructions aimed at the model), so Rafiq is not told
  * about them. The inbox reads them through its own API.
  * `ai_tool_calls` is the tool audit log: written by the server, not shop data.
+ * `approval_requests` is the human-approval queue: sellers read and decide it
+ * on the approval page, and the database refuses copilot writes to it so the
+ * AI can never approve its own request.
  * `sales_agent_settings` holds the buyer-facing agent's switch and policy text:
  * the copilot must not rewrite what the agent may promise buyers.
  * Store-connector tables are operational: `connected_stores` holds Vault secret
@@ -98,6 +101,7 @@ function migrationTables(): Set<string> {
  */
 const NOT_EXPOSED_TABLES = new Set([
   "ai_tool_calls",
+  "approval_requests",
   "category_sync_rules",
   "connected_stores",
   "copilot_chats",
