@@ -159,7 +159,29 @@ export class WooCommerceStoreConnector implements StoreConnector {
         response.status,
       );
     }
-    return (await response.json()) as T;
+    return this.parseJsonSafe<T>(response);
+  }
+
+  private async parseJsonSafe<T>(response: Response): Promise<T> {
+    const text = await response.text();
+    const trimmed = text.trim();
+    if (trimmed.startsWith("<!DOCTYPE") || trimmed.startsWith("<html") || trimmed.startsWith("<")) {
+      throw new StoreConnectorError(
+        "WooCommerce returned a web page instead of JSON. Check that the store is online and its REST API is enabled.",
+        "invalid_response",
+        response.status,
+      );
+    }
+    try {
+      return JSON.parse(text) as T;
+    } catch (error) {
+      throw new StoreConnectorError(
+        "WooCommerce returned an unreadable response. Check that the store is online.",
+        "invalid_response",
+        response.status,
+        { cause: error },
+      );
+    }
   }
 
   /** Reads the store currency from WooCommerce settings; never assumes PKR. */
@@ -167,7 +189,7 @@ export class WooCommerceStoreConnector implements StoreConnector {
     const response = await this.request(
       this.endpoint("/settings/general/woocommerce_currency"),
     );
-    const data = (await response.json()) as { value?: unknown };
+    const data = await this.parseJsonSafe<{ value?: unknown }>(response);
     const currency = typeof data.value === "string" ? data.value.trim().toUpperCase() : "";
     if (!currency) {
       throw new StoreConnectorError(

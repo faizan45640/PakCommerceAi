@@ -257,8 +257,28 @@ export class ShopifyStoreConnector implements StoreConnector {
       throw new StoreConnectorError("Shopify rate limit hit. Please try again shortly.", "rate_limited", 429);
     }
     if (!response.ok) {
+      let detail = "";
+      try {
+        const text = await response.text();
+        if (text) {
+          try {
+            const parsed = JSON.parse(text) as { errors?: unknown };
+            if (typeof parsed.errors === "string") {
+              detail = parsed.errors;
+            } else if (parsed.errors && typeof parsed.errors === "object") {
+              detail = JSON.stringify(parsed.errors);
+            } else {
+              detail = text.slice(0, 200);
+            }
+          } catch {
+            detail = text.slice(0, 200);
+          }
+        }
+      } catch {
+        // ignore body read failures
+      }
       throw new StoreConnectorError(
-        `Shopify inventory update failed (${response.status}).`,
+        `Shopify request failed (${response.status})${detail ? `: ${detail}` : "."}`,
         "invalid_response",
         response.status,
       );
@@ -269,7 +289,7 @@ export class ShopifyStoreConnector implements StoreConnector {
   async updateInventory(input: InventoryUpdateInput): Promise<InventoryUpdateResult> {
     if (!input.externalInventoryItemId) {
       throw new StoreConnectorError(
-        "Missing Shopify inventory item ID — click Sync now on the store first.",
+        "Missing Shopify inventory item ID — click Import products on the store first.",
         "invalid_response",
       );
     }
@@ -285,14 +305,44 @@ export class ShopifyStoreConnector implements StoreConnector {
       locationId = String(first);
     }
 
-    await this.requestJson(this.endpoint("/inventory_levels/set.json"), {
-      method: "POST",
-      body: JSON.stringify({
-        location_id: Number(locationId) || locationId,
-        inventory_item_id: Number(input.externalInventoryItemId) || input.externalInventoryItemId,
-        available: Math.max(0, Math.round(input.quantity)),
-      }),
-    });
+    const numericLocationId = Number(locationId) || locationId;
+    const numericInventoryItemId =
+      Number(input.externalInventoryItemId) || input.externalInventoryItemId;
+    const available = Math.max(0, Math.round(input.quantity));
+
+    const sendSetLevel = () =>
+      this.requestJson(this.endpoint("/inventory_levels/set.json"), {
+        method: "POST",
+        body: JSON.stringify({
+          location_id: numericLocationId,
+          inventory_item_id: numericInventoryItemId,
+          available,
+        }),
+      });
+
+    try {
+      await sendSetLevel();
+    } catch (error) {
+      // Shopify returns 422 when the inventory item isn't tracked yet (common
+      // after importing an untracked product and enabling tracking in PakCommerce).
+      if (error instanceof StoreConnectorError && error.status === 422) {
+        await this.requestJson(
+          this.endpoint(`/inventory_items/${encodeURIComponent(input.externalInventoryItemId)}.json`),
+          {
+            method: "PUT",
+            body: JSON.stringify({
+              inventory_item: {
+                id: numericInventoryItemId,
+                tracked: true,
+              },
+            }),
+          },
+        );
+        await sendSetLevel();
+      } else {
+        throw error;
+      }
+    }
 
     return { externalLocationId: locationId };
   }

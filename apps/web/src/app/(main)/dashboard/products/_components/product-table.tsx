@@ -194,17 +194,17 @@ export function ProductTable({
   };
 
   return (
-    <div className="rounded-xl border bg-card/60 backdrop-blur-xs shadow-2xs overflow-hidden">
+    <div className="rounded-xl border bg-card/60 backdrop-blur-xs shadow-2xs overflow-x-auto">
       <Table>
         <TableHeader className="bg-muted/40 text-xs">
           <TableRow>
-            <TableHead className="w-[340px] font-semibold text-foreground">Product</TableHead>
+            <TableHead className="min-w-[220px] max-w-[300px] font-semibold text-foreground">Product</TableHead>
             <TableHead className="font-semibold text-foreground">Status</TableHead>
             <TableHead className="font-semibold text-foreground">Price</TableHead>
             <TableHead className="font-semibold text-foreground">Variants</TableHead>
             <TableHead className="font-semibold text-foreground">Inventory</TableHead>
             <TableHead className="font-semibold text-foreground">Source</TableHead>
-            <TableHead className="text-right font-semibold text-foreground">Actions</TableHead>
+            <TableHead className="w-[168px] text-right font-semibold text-foreground">Actions</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
