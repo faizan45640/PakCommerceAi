@@ -30,6 +30,29 @@ export async function adjustStock(
   auth: SellerContext,
   input: ParsedAdjustStockInput,
 ): Promise<StockAdjustmentResult> {
+  // `adjust_stock` refuses when tracking is off or quantity_on_hand is null
+  // (common after store import). Enable tracking and seed a zero baseline first.
+  const { data: variant, error: variantError } = await auth.db
+    .from("product_variants")
+    .select("id, track_inventory, quantity_on_hand")
+    .eq("id", input.variantId)
+    .eq("workspace_id", input.workspaceId)
+    .maybeSingle();
+  if (variantError) throw new Error(variantError.message, { cause: variantError });
+  if (!variant) throw new NotFoundError("Variant not found.");
+
+  if (!variant.track_inventory || variant.quantity_on_hand === null) {
+    const { error: enableError } = await auth.db
+      .from("product_variants")
+      .update({
+        track_inventory: true,
+        quantity_on_hand: variant.quantity_on_hand ?? 0,
+      })
+      .eq("id", input.variantId)
+      .eq("workspace_id", input.workspaceId);
+    if (enableError) throw new Error(enableError.message, { cause: enableError });
+  }
+
   const { data: movementId, error } = await auth.db.rpc("adjust_stock", {
     p_workspace_id: input.workspaceId,
     p_variant_id: input.variantId,

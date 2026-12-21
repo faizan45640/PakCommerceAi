@@ -3,6 +3,7 @@ import type {
   ConnectStoreInput,
   CreateSyncGroupInput,
   ShopifyInstallResponse,
+  StockConflict,
   StoreImportSummary,
   StoreSummary,
   SyncGroup,
@@ -198,6 +199,14 @@ export async function publishProductToStoreApi(
     `/api/v1/stores/products/${encodeURIComponent(productId)}/publish?${query}`,
     { method: "POST", body: JSON.stringify({ storeId }) },
   );
+  return response.data;
+}
+
+/** Every open stock conflict in the workspace, or only one product's. */
+export async function fetchStockConflicts(workspaceId: string, productId?: string): Promise<StockConflict[]> {
+  const params = new URLSearchParams({ workspaceId });
+  if (productId) params.set("productId", productId);
+  const response = await apiFetch<ApiDataResponse<StockConflict[]>>(`/api/v1/stores/conflicts?${params.toString()}`);
   return response.data;
 }
 

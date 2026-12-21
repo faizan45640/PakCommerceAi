@@ -24,6 +24,7 @@ import {
   getProductChannelStatuses,
   listCategorySyncRules,
   listPartnerShares,
+  listStockConflicts,
   publishProductToStore,
   resolveStockConflict,
   revokePartnerShare,
@@ -82,7 +83,7 @@ shopifyOAuthCallbackRouter.get("/callback", async (request, response) => {
       storeId: result.storeId,
       shop: result.shop,
     });
-    response.redirect(302, `${webUrl}/dashboard/settings?${params.toString()}`);
+    response.redirect(302, `${webUrl}/dashboard/store-sync?${params.toString()}`);
   } catch (error) {
     const reason =
       error instanceof Error ? error.message : "Could not complete Shopify connection.";
@@ -90,7 +91,7 @@ shopifyOAuthCallbackRouter.get("/callback", async (request, response) => {
       shopify: "error",
       reason: reason.slice(0, 200),
     });
-    response.redirect(302, `${webUrl}/dashboard/settings?${params.toString()}`);
+    response.redirect(302, `${webUrl}/dashboard/store-sync?${params.toString()}`);
   }
 });
 
@@ -213,6 +214,20 @@ storeRouter.post("/products/:productId/publish", async (request, response, next)
     response.status(201).json({
       data: await publishProductToStore(auth, workspaceId, productId, body.storeId),
     });
+  } catch (error) {
+    next(error);
+  }
+});
+
+storeRouter.get("/conflicts", async (request, response, next) => {
+  try {
+    const auth = sellerContext(request);
+    const { workspaceId, productId } = parseOrThrow(
+      z.object({ workspaceId: z.uuid(), productId: z.uuid().optional() }),
+      request.query,
+      "conflicts query",
+    );
+    response.json({ data: await listStockConflicts(auth, workspaceId, productId) });
   } catch (error) {
     next(error);
   }

@@ -18,6 +18,7 @@ import {
   syncSingleProduct,
   type ProductStoreLinkInfo,
 } from "@/lib/api/stores";
+import { stockSentMessage } from "@/lib/store-sync/sync-log-copy";
 
 import { ProductArchiveDialog } from "./_components/product-archive-dialog";
 import { ProductFilters, type ProductSourceFilter } from "./_components/product-filters";
@@ -154,10 +155,10 @@ export default function ProductsPage() {
     setSyncingProductId(product.id);
     try {
       const result = await syncSingleProduct(workspace.id, product.id);
-      if (result.failed > 0) toast.warning(`${product.title}: ${result.summary}`);
-      else toast.success(`${product.title}: ${result.summary}`);
+      const { text, tone } = stockSentMessage(result);
+      toast[tone](`${product.title}: ${text}`);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not sync product.");
+      toast.error(err instanceof Error ? err.message : "Couldn't send stock to your stores.");
     } finally {
       setSyncingProductId(null);
     }
@@ -227,7 +228,7 @@ export default function ProductsPage() {
       {/* Top Header with Add Product CTA */}
       <PageHeader
         title="Products"
-        description="Centralized product catalog. Items are ready to sync with Shopify, WooCommerce, and WhatsApp."
+        description="Your main catalog. Stock you set here goes to your connected stores automatically."
         actions={
           <div className="flex items-center gap-2">
             {isStudioOpen ? (
@@ -305,7 +306,7 @@ export default function ProductsPage() {
           description={
             searchQuery || statusFilter !== "all" || stockFilter !== "all" || sourceFilter !== "all"
               ? "Try adjusting your search query or filters to find what you're looking for."
-              : "Start by adding your first product with prices in PKR and inventory counts. It will automatically be ready to sync to your stores."
+              : "Start by adding your first product with prices in PKR and inventory counts. Once it's listed on a store, its stock goes there automatically."
           }
           icon={<Package className="size-6 text-muted-foreground" />}
           action={
