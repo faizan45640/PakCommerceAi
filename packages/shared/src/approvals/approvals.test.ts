@@ -6,6 +6,9 @@ import {
   COD_HIGH_VALUE_THRESHOLD_MINOR,
   approvalActionSchema,
   approvalDecisionInputSchema,
+  approvalDecisionResultSchema,
+  approvalExecutionSchema,
+  approvalSearchQuerySchema,
   approvalDiff,
   approvalEntityOf,
   approvalExpiresAt,
@@ -429,5 +432,53 @@ describe("Rafiq's price and product edits (FR-08, FR-18)", () => {
     expect(formatRupees(420_000)).toBe("Rs 4,200");
     expect(formatRupees(123_456_789)).toBe("Rs 1,234,567.89");
     expect(formatRupees(5)).toBe("Rs 0.05");
+  });
+});
+
+describe("API shapes (T-093)", () => {
+  it("the list query defaults to 25 newest and filters by status", () => {
+    expect(approvalSearchQuerySchema.parse({ workspaceId: WORKSPACE_ID })).toEqual({
+      workspaceId: WORKSPACE_ID,
+      limit: 25,
+    });
+    expect(
+      approvalSearchQuerySchema.parse({ workspaceId: WORKSPACE_ID, statuses: ["pending"], limit: 5 }).statuses,
+    ).toEqual(["pending"]);
+    expect(approvalSearchQuerySchema.safeParse({ workspaceId: WORKSPACE_ID, statuses: [] }).success).toBe(false);
+    expect(approvalSearchQuerySchema.safeParse({ workspaceId: WORKSPACE_ID, limit: 101 }).success).toBe(false);
+  });
+
+  it("an execution result says what happened, with a message when it didn't run", () => {
+    expect(approvalExecutionSchema.parse({ outcome: "not_run", message: "Do it by hand." }).outcome).toBe("not_run");
+    expect(approvalExecutionSchema.safeParse({ outcome: "skipped", message: null }).success).toBe(false);
+  });
+
+  it("a decision result carries the request and a nullable execution", () => {
+    const request = {
+      id: ID,
+      workspaceId: WORKSPACE_ID,
+      sellerId: SELLER_ID,
+      requestedBy: "ai_copilot",
+      action: {
+        kind: "stock.update",
+        variantId: VARIANT_ID,
+        productTitle: "Lawn kurta",
+        currentQuantity: 10,
+        proposedQuantity: 6,
+        reason: null,
+      },
+      entityType: "product_variant",
+      entityId: VARIANT_ID,
+      reasons: ["ai_changes_stock"],
+      status: "rejected",
+      reviewerId: SELLER_ID,
+      reviewerNote: null,
+      failureReason: null,
+      createdAt: NOW,
+      expiresAt: "2026-12-21T10:00:00.000Z",
+      decidedAt: NOW,
+      executedAt: null,
+    };
+    expect(approvalDecisionResultSchema.safeParse({ request, execution: null }).success).toBe(true);
   });
 });
