@@ -16,7 +16,11 @@ export function importResultSentence(
 ): string {
   if (log.status === "running") return "Bringing products in…";
   if (log.status === "failed") {
-    return `Couldn't bring products in. ${log.errorSummary ?? "The store didn't answer."}`;
+    const summary = log.errorSummary ?? "The store didn't answer.";
+    if (/inventory update|product update|Default Title/i.test(summary)) {
+      return `Couldn't send stock update. ${summary}`;
+    }
+    return `Couldn't bring products in. ${summary}`;
   }
   if (log.fetchedCount === 0) return "The store has no products yet, so there was nothing to bring in.";
 
