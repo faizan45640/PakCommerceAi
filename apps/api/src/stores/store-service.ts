@@ -19,6 +19,7 @@ import { ConflictError, NotFoundError, ValidationError } from "../lib/http-error
 import { createApiSupabaseAdminClient } from "../lib/supabase.js";
 import type { SellerContext } from "../middleware/seller-context.js";
 import { createProduct } from "../products/product-service.js";
+import { slugifyTitle } from "../products/product-slug.js";
 import { buildShopifyConnectorOptions } from "./connector-options.js";
 import {
   createStoreCredentialsSecret,
@@ -348,6 +349,138 @@ async function upsertPrimaryProductImage(
   });
 }
 
+/**
+ * Pair store variants with an existing PakCommerce product's variants.
+ * Prefer SKU, then title, then 1:1 leftover, then remaining by order.
+ * Exported for unit tests.
+ */
+export function matchVariantsForStoreLink(
+  external: Array<{ externalId: string; title: string; sku: string | null }>,
+  central: Array<{ id: string; title: string; sku: string | null }>,
+): Array<{ externalId: string; variantId: string }> {
+  const unused = [...central];
+  const pairs: Array<{ externalId: string; variantId: string }> = [];
+
+  const take = (predicate: (row: (typeof central)[number]) => boolean) => {
+    const index = unused.findIndex(predicate);
+    if (index < 0) return null;
+    return unused.splice(index, 1)[0] ?? null;
+  };
+
+  for (const ext of external) {
+    const sku = ext.sku?.trim().toLowerCase() ?? "";
+    const bySku =
+      sku.length >= 2
+        ? take((row) => (row.sku?.trim().toLowerCase() ?? "") === sku)
+        : null;
+    if (bySku) {
+      pairs.push({ externalId: ext.externalId, variantId: bySku.id });
+      continue;
+    }
+
+    const title = ext.title.trim().toLowerCase();
+    const byTitle = title
+      ? take((row) => row.title.trim().toLowerCase() === title)
+      : null;
+    if (byTitle) {
+      pairs.push({ externalId: ext.externalId, variantId: byTitle.id });
+    }
+  }
+
+  const unmatchedExt = external.filter(
+    (ext) => !pairs.some((pair) => pair.externalId === ext.externalId),
+  );
+  if (unmatchedExt.length === 1 && unused.length === 1) {
+    pairs.push({ externalId: unmatchedExt[0]!.externalId, variantId: unused[0]!.id });
+    return pairs;
+  }
+
+  for (let i = 0; i < unmatchedExt.length && i < unused.length; i += 1) {
+    pairs.push({ externalId: unmatchedExt[i]!.externalId, variantId: unused[i]!.id });
+  }
+  return pairs;
+}
+
+function buildExternalLinkRows(
+  auth: SellerContext,
+  store: StoreRow,
+  product: NormalizedExternalProduct,
+  nowIso: string,
+  pairs: Array<{ externalId: string; variantId: string; productId: string }>,
+) {
+  const byExtId = new Map(product.variants.map((v) => [v.externalId, v]));
+  return pairs
+    .map((pair) => {
+      const ext = byExtId.get(pair.externalId);
+      if (!ext) return null;
+      return {
+        store_id: store.id,
+        workspace_id: store.workspace_id,
+        seller_id: auth.sellerId,
+        external_product_id: product.externalId,
+        external_variant_id: ext.externalId,
+        external_inventory_item_id: ext.inventoryItemId ?? null,
+        product_id: pair.productId,
+        variant_id: pair.variantId,
+        sync_enabled: true,
+        last_synced_qty: ext.trackInventory ? Math.max(0, ext.quantityOnHand ?? 0) : null,
+        last_synced_at: nowIso,
+      };
+    })
+    .filter(Boolean);
+}
+
+/**
+ * When a store product has no SKU match but the same slug already exists
+ * (common after reconnect / null-SKU imports), link instead of creating a duplicate.
+ */
+async function linkExternalProductBySlug(
+  auth: SellerContext,
+  store: StoreRow,
+  product: NormalizedExternalProduct,
+  nowIso: string,
+): Promise<boolean> {
+  const slug = slugifyTitle(product.title);
+  const { data: existing } = await untyped(auth.db)
+    .from("products")
+    .select("id")
+    .eq("workspace_id", store.workspace_id)
+    .eq("slug", slug)
+    .maybeSingle();
+  if (!existing?.id) return false;
+
+  const { data: centralVariants } = await untyped(auth.db)
+    .from("product_variants")
+    .select("id, title, sku")
+    .eq("workspace_id", store.workspace_id)
+    .eq("product_id", existing.id)
+    .order("position", { ascending: true });
+
+  const pairs = matchVariantsForStoreLink(
+    product.variants.map((v) => ({
+      externalId: v.externalId,
+      title: v.title,
+      sku: v.sku,
+    })),
+    (centralVariants ?? []) as Array<{ id: string; title: string; sku: string | null }>,
+  );
+  if (pairs.length === 0) return false;
+
+  const links = buildExternalLinkRows(
+    auth,
+    store,
+    product,
+    nowIso,
+    pairs.map((pair) => ({ ...pair, productId: existing.id as string })),
+  );
+  if (links.length === 0) return false;
+
+  await untyped(auth.db).from("product_external_links").upsert(links, {
+    onConflict: "store_id,external_product_id,external_variant_id",
+  });
+  return true;
+}
+
 async function upsertExternalProduct(
   auth: SellerContext,
   store: StoreRow,
@@ -478,84 +611,98 @@ async function upsertExternalProduct(
       await untyped(auth.db).from("product_external_links").upsert(skuLinks, {
         onConflict: "store_id,external_product_id,external_variant_id",
       });
-      return "updated";
+      // Re-enter so title/price/stock refresh through the linked path.
+      return upsertExternalProduct(auth, store, product);
     }
   }
 
-  const created = await createProduct(auth, {
-    workspaceId: store.workspace_id,
-    title: product.title,
-    description: product.description,
-    status: product.status,
-    tags: product.tags,
-    categoryIds: [],
-    options: [],
-    images: product.imageUrl
-      ? [
-          {
-            url: product.imageUrl,
-            altText: product.title.slice(0, 160),
-            position: 0,
-            isPrimary: true,
-            source: { provider: store.provider, externalId: product.externalId },
-          },
-        ]
-      : [],
-    variants: product.variants.map((v, index) => {
-      const quantityOnHand = v.trackInventory ? (v.quantityOnHand ?? 0) : null;
-      const lowStockThreshold = 3;
-      return {
-        title: v.title,
-        sku: v.sku,
-        barcode: null,
-        price: { amountMinor: v.priceAmountMinor, currency: "PKR" },
-        compareAtPrice:
-          v.compareAtAmountMinor !== null
-            ? { amountMinor: v.compareAtAmountMinor, currency: "PKR" }
-            : null,
-        optionValues: [],
-        inventory: {
-          trackInventory: v.trackInventory,
-          quantityOnHand,
-          lowStockThreshold,
-          state: !v.trackInventory
-            ? ("untracked" as const)
-            : quantityOnHand === null || quantityOnHand <= 0
-              ? ("out_of_stock" as const)
-              : quantityOnHand <= lowStockThreshold
-                ? ("low_stock" as const)
-                : ("in_stock" as const),
-        },
-        position: index,
-        status: "active" as const,
-      };
-    }),
-  });
-
-  const links = created.variants
-    .map((variant, index) => {
-      const ext = product.variants[index];
-      if (!ext) return null;
-      return {
-        store_id: store.id,
-        workspace_id: store.workspace_id,
-        seller_id: auth.sellerId,
-        external_product_id: product.externalId,
-        external_variant_id: ext.externalId,
-        external_inventory_item_id: ext.inventoryItemId ?? null,
-        product_id: created.id,
-        variant_id: variant.id,
-        sync_enabled: true,
-        last_synced_qty: ext.trackInventory ? Math.max(0, ext.quantityOnHand ?? 0) : null,
-        last_synced_at: nowIso,
-      };
-    })
-    .filter(Boolean);
-
-  if (links.length > 0) {
-    await untyped(auth.db).from("product_external_links").insert(links);
+  // Null/empty SKUs are common on Woo/Shopify demos. Match by slug so reconnect
+  // and second-store imports don't die on "slug already used".
+  if (await linkExternalProductBySlug(auth, store, product, nowIso)) {
+    return upsertExternalProduct(auth, store, product);
   }
-  return "created";
+
+  try {
+    const created = await createProduct(auth, {
+      workspaceId: store.workspace_id,
+      title: product.title,
+      description: product.description,
+      status: product.status,
+      tags: product.tags,
+      categoryIds: [],
+      options: [],
+      images: product.imageUrl
+        ? [
+            {
+              url: product.imageUrl,
+              altText: product.title.slice(0, 160),
+              position: 0,
+              isPrimary: true,
+              source: { provider: store.provider, externalId: product.externalId },
+            },
+          ]
+        : [],
+      variants: product.variants.map((v, index) => {
+        const quantityOnHand = v.trackInventory ? (v.quantityOnHand ?? 0) : null;
+        const lowStockThreshold = 3;
+        return {
+          title: v.title,
+          sku: v.sku,
+          barcode: null,
+          price: { amountMinor: v.priceAmountMinor, currency: "PKR" },
+          compareAtPrice:
+            v.compareAtAmountMinor !== null
+              ? { amountMinor: v.compareAtAmountMinor, currency: "PKR" }
+              : null,
+          optionValues: [],
+          inventory: {
+            trackInventory: v.trackInventory,
+            quantityOnHand,
+            lowStockThreshold,
+            state: !v.trackInventory
+              ? ("untracked" as const)
+              : quantityOnHand === null || quantityOnHand <= 0
+                ? ("out_of_stock" as const)
+                : quantityOnHand <= lowStockThreshold
+                  ? ("low_stock" as const)
+                  : ("in_stock" as const),
+          },
+          position: index,
+          status: "active" as const,
+        };
+      }),
+    });
+
+    const links = created.variants
+      .map((variant, index) => {
+        const ext = product.variants[index];
+        if (!ext) return null;
+        return {
+          store_id: store.id,
+          workspace_id: store.workspace_id,
+          seller_id: auth.sellerId,
+          external_product_id: product.externalId,
+          external_variant_id: ext.externalId,
+          external_inventory_item_id: ext.inventoryItemId ?? null,
+          product_id: created.id,
+          variant_id: variant.id,
+          sync_enabled: true,
+          last_synced_qty: ext.trackInventory ? Math.max(0, ext.quantityOnHand ?? 0) : null,
+          last_synced_at: nowIso,
+        };
+      })
+      .filter(Boolean);
+
+    if (links.length > 0) {
+      await untyped(auth.db).from("product_external_links").insert(links);
+    }
+    return "created";
+  } catch (error) {
+    // Race / alternate slug source: if create still conflicts, try slug link once.
+    if (!(error instanceof ConflictError)) throw error;
+    if (!(await linkExternalProductBySlug(auth, store, product, nowIso))) throw error;
+    return upsertExternalProduct(auth, store, product);
+  }
 }
 
 /**
