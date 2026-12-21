@@ -37,7 +37,6 @@ import { formatPkr } from "@/lib/currency";
 import { ChannelSyncCard } from "./channel-sync-card";
 
 import { ProductArchiveDialog } from "../../_components/product-archive-dialog";
-import { ProductStudio } from "../../_components/product-studio";
 
 interface ProductDetailViewProps {
   id: string;
@@ -115,7 +114,6 @@ export function ProductDetailView({ id }: ProductDetailViewProps) {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   // Dialog States
-  const [isFormOpen, setIsFormOpen] = useState(false);
   const [isArchiveOpen, setIsArchiveOpen] = useState(false);
 
   useEffect(() => {
@@ -255,9 +253,11 @@ export function ProductDetailView({ id }: ProductDetailViewProps) {
 
         {/* Action Buttons */}
         <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={() => setIsFormOpen(true)}>
-            <Edit className="size-4 mr-1.5" />
-            Edit Product
+          <Button asChild variant="outline" size="sm">
+            <Link href={`/dashboard/products/${product.id}/edit`}>
+              <Edit className="size-4 mr-1.5" />
+              Edit Product
+            </Link>
           </Button>
 
           {product.status !== "archived" ? (
@@ -273,20 +273,6 @@ export function ProductDetailView({ id }: ProductDetailViewProps) {
           ) : null}
         </div>
       </div>
-
-      {/* Inline Product Studio when editing */}
-      {isFormOpen ? (
-        <ProductStudio
-          open={isFormOpen}
-          onClose={() => setIsFormOpen(false)}
-          workspaceId={product.workspaceId}
-          productToEdit={productListItemShape}
-          onSuccess={() => {
-            setIsFormOpen(false);
-            void reloadProduct();
-          }}
-        />
-      ) : null}
 
       {/* KPI Cards */}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
