@@ -24,6 +24,7 @@ export interface NormalizedExternalProduct {
   vendor: string | null;
   status: "active" | "draft" | "archived";
   tags: string[];
+  categories?: string[];
   imageUrl: string | null;
   variants: NormalizedExternalVariant[];
 }
@@ -60,6 +61,7 @@ export interface PublishProductInput {
   description: string | null;
   status: "active" | "draft" | "archived";
   tags: string[];
+  categories?: string[];
   imageUrl: string | null;
   variants: PublishProductVariantInput[];
 }
@@ -79,6 +81,7 @@ export interface UpdateExternalProductInput {
   description?: string | null;
   status?: "active" | "draft" | "archived";
   tags?: string[];
+  categories?: string[];
   variants?: Array<{
     externalVariantId: string;
     priceAmountMinor?: number;

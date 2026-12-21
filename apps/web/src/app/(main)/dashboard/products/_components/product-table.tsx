@@ -1,9 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { Archive, ArrowUpFromLine, Edit3, Eye, Layers, Package, Store } from "lucide-react";
+import { Archive, ArrowUpFromLine, Boxes, Edit3, Eye, Layers, Package, Store } from "lucide-react";
 import { siShopify, siWoo } from "simple-icons";
-import type { ProductListItem } from "@pakcommerce/shared";
+import type { Category, ProductListItem } from "@pakcommerce/shared";
 
 import { SimpleIcon } from "@/components/simple-icon";
 import { Button } from "@/components/ui/button";
@@ -21,9 +21,11 @@ import { cn } from "@/lib/utils";
 
 interface ProductTableProps {
   products: ProductListItem[];
+  categories: Category[];
   storeLinksByProduct: Record<string, ProductStoreLinkInfo[]>;
   syncingProductId: string | null;
   onSyncProduct: (product: ProductListItem) => void;
+  onAdjustStock: (product: ProductListItem) => void;
   onEdit: (product: ProductListItem) => void;
   onArchive: (product: ProductListItem) => void;
 }
@@ -41,15 +43,33 @@ function renderStoreBadges(links: ProductStoreLinkInfo[]) {
   return (
     <div className="flex flex-wrap items-center gap-1">
       {links.map((link) => {
+        const suffix = link.hasConflict
+          ? " · Conflict"
+          : !link.syncEnabled
+            ? " · Paused"
+            : "";
+        const title = link.hasConflict
+          ? `${link.storeName}: open stock conflict — resolve before pushing`
+          : !link.syncEnabled
+            ? `${link.storeName}: auto stock updates paused`
+            : `Listed on ${link.storeName} (${link.provider})`;
+
         if (link.provider === "shopify") {
           return (
             <span
               key={link.storeId}
-              title={`Listed on ${link.storeName} (Shopify)`}
-              className="inline-flex items-center gap-1 rounded-full border border-emerald-600/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300"
+              title={title}
+              className={cn(
+                "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium",
+                link.hasConflict
+                  ? "border-amber-500/40 bg-amber-500/15 text-amber-800 dark:text-amber-300"
+                  : !link.syncEnabled
+                    ? "border-border bg-muted text-muted-foreground"
+                    : "border-emerald-600/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+              )}
             >
               <SimpleIcon icon={siShopify} className="size-3" />
-              Shopify
+              Shopify{suffix}
             </span>
           );
         }
@@ -57,22 +77,29 @@ function renderStoreBadges(links: ProductStoreLinkInfo[]) {
           return (
             <span
               key={link.storeId}
-              title={`Listed on ${link.storeName} (WooCommerce)`}
-              className="inline-flex items-center gap-1 rounded-full border border-violet-600/30 bg-violet-500/10 px-2 py-0.5 text-[11px] font-medium text-violet-700 dark:text-violet-300"
+              title={title}
+              className={cn(
+                "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium",
+                link.hasConflict
+                  ? "border-amber-500/40 bg-amber-500/15 text-amber-800 dark:text-amber-300"
+                  : !link.syncEnabled
+                    ? "border-border bg-muted text-muted-foreground"
+                    : "border-violet-600/30 bg-violet-500/10 text-violet-700 dark:text-violet-300",
+              )}
             >
               <SimpleIcon icon={siWoo} className="size-3" />
-              Woo
+              Woo{suffix}
             </span>
           );
         }
         return (
           <span
             key={link.storeId}
-            title={`Demo Store: ${link.storeName}`}
+            title={title}
             className="inline-flex items-center gap-1 rounded-full border border-sky-600/30 bg-sky-500/10 px-2 py-0.5 text-[11px] font-medium text-sky-700 dark:text-sky-300"
           >
             <Store className="size-3" />
-            Demo
+            Demo{suffix}
           </span>
         );
       })}
@@ -147,12 +174,25 @@ function renderSolidInventoryBadge(state: string) {
 
 export function ProductTable({
   products,
+  categories,
   storeLinksByProduct,
   syncingProductId,
   onSyncProduct,
+  onAdjustStock,
   onEdit,
   onArchive,
 }: ProductTableProps) {
+  const categoryById = new Map(categories.map((c) => [c.id, c]));
+  const formatCategoryLabel = (categoryId: string): string | null => {
+    const cat = categoryById.get(categoryId);
+    if (!cat) return null;
+    if (cat.parentId) {
+      const parent = categoryById.get(cat.parentId);
+      if (parent) return `${parent.name} › ${cat.name}`;
+    }
+    return cat.name;
+  };
+
   return (
     <div className="rounded-xl border bg-card/60 backdrop-blur-xs shadow-2xs overflow-hidden">
       <Table>
@@ -208,10 +248,20 @@ export function ProductTable({
                         {product.title}
                       </Link>
                       
-                      <div className="flex items-center gap-2 mt-0.5">
-                        <span className="font-mono text-[11px] text-muted-foreground truncate">
+                      <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                        <span className="font-mono text-[11px] text-muted-foreground truncate max-w-[160px]">
                           {product.slug}
                         </span>
+                        {product.categoryIds && product.categoryIds.length > 0 ? (() => {
+                          const label = formatCategoryLabel(product.categoryIds[0]);
+                          if (!label) return null;
+                          return (
+                            <span className="text-[10px] border border-border bg-background text-foreground/80 px-1.5 py-0.2 rounded font-medium">
+                              {label}
+                              {product.categoryIds.length > 1 ? ` +${product.categoryIds.length - 1}` : ""}
+                            </span>
+                          );
+                        })() : null}
                         {product.tags && product.tags.length > 0 ? (
                           <span className="text-[10px] bg-muted/80 text-muted-foreground px-1.5 py-0.2 rounded font-medium">
                             #{product.tags[0]}
@@ -256,22 +306,64 @@ export function ProductTable({
                 {/* Actions Column */}
                 <TableCell className="text-right">
                   <div className="flex items-center justify-end gap-1">
-                    {(storeLinksByProduct[product.id] ?? []).length > 0 ? (
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="size-8 text-muted-foreground hover:text-emerald-600 hover:bg-emerald-500/10"
-                        disabled={syncingProductId === product.id}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onSyncProduct(product);
-                        }}
-                        title="Send stock now to the stores it's listed on"
-                        aria-label={`Send stock for ${product.title} now`}
-                      >
-                        <ArrowUpFromLine className={cn("size-3.5", syncingProductId === product.id && "animate-pulse")} />
-                      </Button>
-                    ) : null}
+                    {(() => {
+                      const links = storeLinksByProduct[product.id] ?? [];
+                      const isUntracked = product.inventoryState === "untracked";
+                      const hasEnabledLink = links.some((l) => l.syncEnabled && !l.hasConflict);
+                      const hasConflict = links.some((l) => l.hasConflict);
+                      return (
+                        <>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="size-8 text-muted-foreground hover:text-foreground hover:bg-muted"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onAdjustStock(product);
+                            }}
+                            title={isUntracked ? "Turn on tracking & set stock" : "Update stock quantity"}
+                            aria-label={`Update stock for ${product.title}`}
+                          >
+                            <Boxes className="size-3.5" />
+                          </Button>
+                          {links.length > 0 ? (
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className={cn(
+                                "size-8 text-muted-foreground",
+                                !isUntracked && hasEnabledLink
+                                  ? "hover:text-emerald-600 hover:bg-emerald-500/10"
+                                  : "opacity-50",
+                              )}
+                              disabled={syncingProductId === product.id}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (isUntracked) {
+                                  onAdjustStock(product);
+                                  return;
+                                }
+                                onSyncProduct(product);
+                              }}
+                              title={
+                                isUntracked
+                                  ? "Stock is untracked — click to set a count first"
+                                  : hasConflict
+                                    ? "Open stock conflict — resolve before sending stock"
+                                    : !hasEnabledLink
+                                      ? "Stock updates are paused on connected stores"
+                                      : "Send stock now to connected stores"
+                              }
+                              aria-label={`Send stock for ${product.title} now`}
+                            >
+                              <ArrowUpFromLine
+                                className={cn("size-3.5", syncingProductId === product.id && "animate-pulse")}
+                              />
+                            </Button>
+                          ) : null}
+                        </>
+                      );
+                    })()}
                     <Button
                       asChild
                       variant="ghost"

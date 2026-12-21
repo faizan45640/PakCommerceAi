@@ -6,6 +6,7 @@ import type {
   Product,
   ProductListItem,
   UpdateProductInput,
+  UpdateProductVariantInput,
 } from "@pakcommerce/shared";
 
 import { ConflictError, NotFoundError, ValidationError } from "../lib/http-errors.js";
@@ -14,7 +15,9 @@ import type { SellerContext } from "./seller-context.js";
 import {
   applyCategorySyncRules,
   pushProductEditsToConnectedStores,
+  resolveCategoryNamesForIds,
 } from "../stores/channel-control-service.js";
+import { notifyStockChanged } from "../stores/stock-events.js";
 import { buildSearchText } from "./product-search-text.js";
 import type { ProductListRow } from "./product-mapper.js";
 import { toProduct, toProductListItem } from "./product-mapper.js";
@@ -273,18 +276,24 @@ export async function updateProduct(
   if (input.categoryIds !== undefined && input.categoryIds.length > 0) {
     void applyCategorySyncRules(auth, updated.workspaceId, id, input.categoryIds);
   }
-  // Push title, description, status, or tag edits outbound to enabled connected stores (non-blocking).
+  // Push title, description, status, tag, or category edits outbound to enabled connected stores (non-blocking).
   if (
     input.title !== undefined ||
     input.description !== undefined ||
     input.status !== undefined ||
-    input.tags !== undefined
+    input.tags !== undefined ||
+    input.categoryIds !== undefined
   ) {
+    const categories =
+      input.categoryIds !== undefined
+        ? await resolveCategoryNamesForIds(auth.db, updated.workspaceId, input.categoryIds)
+        : undefined;
     void pushProductEditsToConnectedStores(updated.workspaceId, id, {
       ...(input.title !== undefined ? { title: input.title } : {}),
       ...(input.description !== undefined ? { description: input.description } : {}),
       ...(input.status !== undefined ? { status: input.status } : {}),
       ...(input.tags !== undefined ? { tags: input.tags } : {}),
+      ...(categories !== undefined ? { categories } : {}),
     });
   }
   return updated;
@@ -315,6 +324,139 @@ export async function archiveProduct(
   const updated = await getProduct(auth, id);
   // Push archive status outbound to all enabled connected stores (non-blocking).
   void pushProductEditsToConnectedStores(updated.workspaceId, id, { status: "archived" });
+  return updated;
+}
+
+/**
+ * Updates an existing variant's editable attributes (title, SKU, barcode, price,
+ * compare-at price, low-stock threshold, tracking flag) and optionally sets a
+ * new stock quantity through `adjust_stock` so movement audit history stays
+ * intact. Price/SKU changes propagate to linked stores automatically.
+ */
+export async function updateProductVariant(
+  auth: SellerContext,
+  productId: string,
+  variantId: string,
+  input: UpdateProductVariantInput,
+): Promise<Product> {
+  const current = await getProduct(auth, productId);
+  const existingVariant = current.variants.find((v) => v.id === variantId);
+  if (!existingVariant) throw new NotFoundError("Variant not found.");
+
+  const variantPatch: Database["public"]["Tables"]["product_variants"]["Update"] = {};
+  if (input.title !== undefined) variantPatch.title = input.title;
+  if (input.sku !== undefined) variantPatch.sku = input.sku ?? null;
+  if (input.barcode !== undefined) variantPatch.barcode = input.barcode ?? null;
+  if (input.status !== undefined) variantPatch.status = input.status;
+  if (input.price !== undefined) {
+    variantPatch.price_amount_minor = input.price.amountMinor;
+    variantPatch.price_currency = input.price.currency ?? "PKR";
+  }
+  if (input.compareAtPrice !== undefined) {
+    variantPatch.compare_at_price_amount_minor = input.compareAtPrice?.amountMinor ?? null;
+    variantPatch.compare_at_price_currency = input.compareAtPrice?.currency ?? null;
+  }
+  if (input.lowStockThreshold !== undefined) {
+    variantPatch.low_stock_threshold = input.lowStockThreshold;
+  }
+
+  const wantsStockUpdate =
+    input.quantityOnHand !== undefined && input.quantityOnHand !== null;
+  const shouldEnableTracking =
+    input.trackInventory === true ||
+    (wantsStockUpdate && input.trackInventory !== false && !existingVariant.inventory.trackInventory);
+
+  if (input.trackInventory !== undefined || shouldEnableTracking) {
+    const nextTrack = shouldEnableTracking ? true : input.trackInventory!;
+    variantPatch.track_inventory = nextTrack;
+    if (nextTrack && existingVariant.inventory.quantityOnHand === null) {
+      variantPatch.quantity_on_hand = 0;
+    }
+  }
+
+  if (Object.keys(variantPatch).length > 0) {
+    const { data, error } = await auth.db
+      .from("product_variants")
+      .update(variantPatch)
+      .eq("id", variantId)
+      .eq("product_id", productId)
+      .select("id")
+      .maybeSingle();
+    if (error) throw translatePostgresError(error);
+    if (!data) throw new NotFoundError("Variant not found.");
+  }
+
+  const effectiveTracking =
+    shouldEnableTracking || (input.trackInventory ?? existingVariant.inventory.trackInventory);
+
+  let stockChanged = false;
+  if (
+    wantsStockUpdate &&
+    effectiveTracking &&
+    input.quantityOnHand !== existingVariant.inventory.quantityOnHand
+  ) {
+    const { error: rpcError } = await auth.db.rpc("adjust_stock", {
+      p_workspace_id: current.workspaceId,
+      p_variant_id: variantId,
+      p_target_quantity: input.quantityOnHand!,
+      p_reason: "correction",
+      p_note: input.stockNote ?? "Updated from product editor",
+    });
+    if (rpcError) {
+      if (rpcError.message === "stock_below_reserved") {
+        throw new ValidationError("Stock cannot go below what is already reserved.", {
+          quantityOnHand: [
+            `${rpcError.details ?? "Some"} units are reserved for orders. Stock cannot be set below that.`,
+          ],
+        });
+      }
+      if (rpcError.message !== "stock_unchanged") {
+        throw translatePostgresError(rpcError);
+      }
+    } else {
+      stockChanged = true;
+    }
+  }
+
+  const updated = await getProduct(auth, productId);
+
+  // Rebuild search_text when title or SKU changed so catalog search stays current.
+  if (input.title !== undefined || input.sku !== undefined || input.barcode !== undefined) {
+    await auth.db
+      .from("products")
+      .update({
+        search_text: buildSearchText({
+          title: updated.title,
+          slug: updated.slug,
+          description: updated.description,
+          tags: updated.tags,
+          options: updated.options,
+          variants: updated.variants,
+        }),
+      })
+      .eq("id", productId);
+  }
+
+  if (input.price !== undefined || input.sku !== undefined) {
+    void pushProductEditsToConnectedStores(updated.workspaceId, productId, {
+      variants: [
+        {
+          variantId,
+          ...(input.price !== undefined ? { priceAmountMinor: input.price.amountMinor } : {}),
+          ...(input.sku !== undefined ? { sku: input.sku ?? null } : {}),
+        },
+      ],
+    });
+  }
+
+  if (stockChanged) {
+    void notifyStockChanged({
+      workspaceId: updated.workspaceId,
+      variantIds: [variantId],
+      triggeredBy: "adjustment",
+    });
+  }
+
   return updated;
 }
 

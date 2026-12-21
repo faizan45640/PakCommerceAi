@@ -1,6 +1,10 @@
 import { z } from "zod";
 
 import type { SellerContext } from "../../../middleware/seller-context.js";
+import {
+  pushProductEditsToConnectedStores,
+  resolveCategoryNamesForIds,
+} from "../../../stores/channel-control-service.js";
 
 export const updateProductDetailsInputSchema = z.object({
   productId: z.string().describe("UUID of the product to update"),
@@ -12,13 +16,17 @@ export const updateProductDetailsInputSchema = z.object({
     .optional()
     .describe("New product status"),
   newTags: z.array(z.string()).optional().describe("Updated tags list (e.g. ['summer', 'lawn'])"),
+  newCategoryIds: z
+    .array(z.string())
+    .optional()
+    .describe("Updated category UUIDs for this product"),
   reason: z.string().optional().describe("Reason for updating product details"),
 });
 
 export type UpdateProductDetailsInput = z.infer<typeof updateProductDetailsInputSchema>;
 
 /**
- * Write-Side AI Tool: Guarded Product Metadata Update (Title, Description, Status, Tags).
+ * Write-Side AI Tool: Guarded Product Metadata Update (Title, Description, Status, Tags, Categories).
  *
  * Invariant: Changing product names, lifecycle status, or metadata requires explicit seller
  * approval via Human-in-the-Loop before committing.
@@ -26,7 +34,7 @@ export type UpdateProductDetailsInput = z.infer<typeof updateProductDetailsInput
 export function updateProductDetailsTool(auth: SellerContext) {
   return {
     description:
-      "Update product information such as title/name, description, status (active/draft/archived), or tags. Requires seller approval via Human-in-the-Loop before executing.",
+      "Update product information such as title/name, description, status (active/draft/archived), tags, or categories. Changes propagate to connected stores. Requires seller approval via Human-in-the-Loop before executing.",
     inputSchema: updateProductDetailsInputSchema,
     needsApproval: true,
     execute: async ({
@@ -36,6 +44,7 @@ export function updateProductDetailsTool(auth: SellerContext) {
       newDescription,
       newStatus,
       newTags,
+      newCategoryIds,
       reason,
     }: UpdateProductDetailsInput) => {
       const updatePayload: {
@@ -43,6 +52,7 @@ export function updateProductDetailsTool(auth: SellerContext) {
         description?: string;
         status?: "active" | "draft" | "archived";
         tags?: string[];
+        category_ids?: string[];
       } = {};
 
       if (newTitle !== undefined) {
@@ -56,6 +66,9 @@ export function updateProductDetailsTool(auth: SellerContext) {
       }
       if (newTags !== undefined) {
         updatePayload.tags = newTags;
+      }
+      if (newCategoryIds !== undefined) {
+        updatePayload.category_ids = newCategoryIds;
       }
 
       if (Object.keys(updatePayload).length === 0) {
@@ -71,7 +84,7 @@ export function updateProductDetailsTool(auth: SellerContext) {
         .from("products")
         .update(updatePayload)
         .eq("id", productId)
-        .select("id, title, status, tags, description")
+        .select("id, workspace_id, title, status, tags, description, category_ids")
         .single();
 
       if (error) {
@@ -83,13 +96,28 @@ export function updateProductDetailsTool(auth: SellerContext) {
         };
       }
 
+      if (data.workspace_id) {
+        const categories =
+          newCategoryIds !== undefined
+            ? await resolveCategoryNamesForIds(auth.db, data.workspace_id, newCategoryIds)
+            : undefined;
+        void pushProductEditsToConnectedStores(data.workspace_id, data.id, {
+          ...(newTitle !== undefined ? { title: newTitle } : {}),
+          ...(newDescription !== undefined ? { description: newDescription } : {}),
+          ...(newStatus !== undefined ? { status: newStatus } : {}),
+          ...(newTags !== undefined ? { tags: newTags } : {}),
+          ...(categories !== undefined ? { categories } : {}),
+        });
+      }
+
       return {
         status: "success",
-        message: `Updated "${data.title}".`,
+        message: `Updated "${data.title}" and syncing changes to connected stores.`,
         productId: data.id,
         title: data.title,
         productStatus: data.status,
         tags: data.tags,
+        categoryIds: data.category_ids,
         reason: reason ?? "Manual update via Copilot",
       };
     },

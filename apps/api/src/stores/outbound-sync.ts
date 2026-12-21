@@ -12,11 +12,27 @@ function untyped(client: unknown): any {
   return client;
 }
 
+export interface ProductEditVariantPatch {
+  externalVariantId?: string;
+  variantId?: string;
+  priceAmountMinor?: number;
+  sku?: string | null;
+}
+
 export interface ProductEditPatch {
   title?: string;
   description?: string | null;
   status?: "active" | "draft" | "archived";
   tags?: string[];
+  categories?: string[];
+  variants?: ProductEditVariantPatch[];
+}
+
+export interface PushStockSkipReasons {
+  notListed: number;
+  paused: number;
+  conflict: number;
+  untracked: number;
 }
 
 export interface PushStockInput {
@@ -30,6 +46,7 @@ export interface PushStockResult {
   updated: number;
   skipped: number;
   failed: number;
+  skipReasons: PushStockSkipReasons;
   errors: string[];
   failedStoreIds: string[];
 }
@@ -124,8 +141,21 @@ function ensureStat(stats: Map<string, StoreSyncStat>, storeId: string): StoreSy
  */
 export async function pushStockToStores(input: PushStockInput): Promise<PushStockResult> {
   const variantIds = [...new Set(input.variantIds)];
+  const emptySkipReasons: PushStockSkipReasons = {
+    notListed: 0,
+    paused: 0,
+    conflict: 0,
+    untracked: 0,
+  };
   if (variantIds.length === 0) {
-    return { updated: 0, skipped: 0, failed: 0, errors: [], failedStoreIds: [] };
+    return {
+      updated: 0,
+      skipped: 0,
+      failed: 0,
+      skipReasons: emptySkipReasons,
+      errors: [],
+      failedStoreIds: [],
+    };
   }
 
   const startedAt = new Date().toISOString();
@@ -157,14 +187,13 @@ export async function pushStockToStores(input: PushStockInput): Promise<PushStoc
       "id, store_id, variant_id, external_product_id, external_variant_id, external_inventory_item_id, external_location_id, sync_enabled, conflict_external_qty",
     )
     .eq("workspace_id", input.workspaceId)
-    .eq("sync_enabled", true)
     .in("variant_id", variantIds);
   if (input.storeIds && input.storeIds.length > 0) {
     linkQuery = linkQuery.in("store_id", input.storeIds);
   }
 
   const { data: links } = await linkQuery;
-  const linkRows = ((links ?? []) as Array<{
+  const allLinkRows = ((links ?? []) as Array<{
     id: string;
     store_id: string;
     variant_id: string;
@@ -176,8 +205,37 @@ export async function pushStockToStores(input: PushStockInput): Promise<PushStoc
     conflict_external_qty: number | null;
   }>).filter((link) => !excluded.has(link.store_id));
 
+  const skipReasons: PushStockSkipReasons = { ...emptySkipReasons };
+
+  if (allLinkRows.length === 0) {
+    skipReasons.notListed = variantIds.length;
+    return {
+      updated: 0,
+      skipped: variantIds.length,
+      failed: 0,
+      skipReasons,
+      errors: [],
+      failedStoreIds: [],
+    };
+  }
+
+  const linkRows = allLinkRows.filter((link) => {
+    if (!link.sync_enabled) {
+      skipReasons.paused += 1;
+      return false;
+    }
+    return true;
+  });
+
   if (linkRows.length === 0) {
-    return { updated: 0, skipped: variantIds.length, failed: 0, errors: [], failedStoreIds: [] };
+    return {
+      updated: 0,
+      skipped: skipReasons.paused,
+      failed: 0,
+      skipReasons,
+      errors: [],
+      failedStoreIds: [],
+    };
   }
 
   const targetStoreIds = [...new Set(linkRows.map((l) => l.store_id))];
@@ -195,7 +253,7 @@ export async function pushStockToStores(input: PushStockInput): Promise<PushStoc
   const stats = new Map<string, StoreSyncStat>();
   const allErrors: string[] = [];
   let updated = 0;
-  let skipped = 0;
+  let skipped = skipReasons.paused;
   let failed = 0;
   const nowIso = new Date().toISOString();
 
@@ -207,12 +265,18 @@ export async function pushStockToStores(input: PushStockInput): Promise<PushStoc
 
     if (link.conflict_external_qty !== null) {
       skipped += 1;
+      skipReasons.conflict += 1;
       stat.skipped += 1;
       continue;
     }
 
     if (!store || !variant || !variant.track_inventory || variant.quantity_on_hand === null) {
       skipped += 1;
+      if (!variant || !variant.track_inventory || variant.quantity_on_hand === null) {
+        skipReasons.untracked += 1;
+      } else {
+        skipReasons.notListed += 1;
+      }
       stat.skipped += 1;
       continue;
     }
@@ -265,10 +329,10 @@ export async function pushStockToStores(input: PushStockInput): Promise<PushStoc
     ),
   ];
 
-  return { updated, skipped, failed, errors: allErrors, failedStoreIds };
+  return { updated, skipped, failed, skipReasons, errors: allErrors, failedStoreIds };
 }
 
-/** Pushes product metadata edits to all enabled linked stores. */
+/** Pushes product metadata and optional variant price/SKU edits to all enabled linked stores. */
 export async function pushProductEditsToStores(
   input: PushProductEditsInput,
 ): Promise<PushProductEditsResult> {
@@ -276,23 +340,44 @@ export async function pushProductEditsToStores(
   const admin = createApiSupabaseAdminClient();
   const { data: links } = await untyped(admin)
     .from("product_external_links")
-    .select("store_id, external_product_id, sync_enabled")
+    .select("store_id, variant_id, external_product_id, external_variant_id, sync_enabled")
     .eq("workspace_id", input.workspaceId)
     .eq("product_id", input.productId)
     .eq("sync_enabled", true);
 
-  const seen = new Set<string>();
-  const targets: Array<{ storeId: string; externalProductId: string }> = [];
+  const targetMap = new Map<
+    string,
+    {
+      storeId: string;
+      externalProductId: string;
+      variantLinks: Array<{ variantId: string; externalVariantId: string }>;
+    }
+  >();
   for (const row of (links ?? []) as Array<{
     store_id: string;
+    variant_id: string;
     external_product_id: string;
+    external_variant_id: string;
     sync_enabled: boolean;
   }>) {
     const key = `${row.store_id}:${row.external_product_id}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    targets.push({ storeId: row.store_id, externalProductId: row.external_product_id });
+    const existing = targetMap.get(key);
+    if (existing) {
+      existing.variantLinks.push({
+        variantId: row.variant_id,
+        externalVariantId: row.external_variant_id,
+      });
+    } else {
+      targetMap.set(key, {
+        storeId: row.store_id,
+        externalProductId: row.external_product_id,
+        variantLinks: [
+          { variantId: row.variant_id, externalVariantId: row.external_variant_id },
+        ],
+      });
+    }
   }
+  const targets = [...targetMap.values()];
   if (targets.length === 0) return { updated: 0, failed: 0, errors: [] };
 
   const { data: storesData } = await untyped(admin)
@@ -325,6 +410,23 @@ export async function pushProductEditsToStores(
       continue;
     }
 
+    const mappedVariants = (input.patch.variants ?? [])
+      .map((patchVariant) => {
+        const externalVariantId =
+          patchVariant.externalVariantId ??
+          target.variantLinks.find((l) => l.variantId === patchVariant.variantId)
+            ?.externalVariantId;
+        if (!externalVariantId) return null;
+        return {
+          externalVariantId,
+          ...(patchVariant.priceAmountMinor !== undefined
+            ? { priceAmountMinor: patchVariant.priceAmountMinor }
+            : {}),
+          ...(patchVariant.sku !== undefined ? { sku: patchVariant.sku } : {}),
+        };
+      })
+      .filter((v): v is NonNullable<typeof v> => v !== null);
+
     try {
       const payload = await readStoreCredentialsSecret(store.credentials_secret_id);
       const connector = createStoreConnector(
@@ -335,7 +437,12 @@ export async function pushProductEditsToStores(
       );
       await connector.updateProduct({
         externalProductId: target.externalProductId,
-        ...input.patch,
+        ...(input.patch.title !== undefined ? { title: input.patch.title } : {}),
+        ...(input.patch.description !== undefined ? { description: input.patch.description } : {}),
+        ...(input.patch.status !== undefined ? { status: input.patch.status } : {}),
+        ...(input.patch.tags !== undefined ? { tags: input.patch.tags } : {}),
+        ...(input.patch.categories !== undefined ? { categories: input.patch.categories } : {}),
+        ...(mappedVariants.length > 0 ? { variants: mappedVariants } : {}),
       });
       await untyped(admin)
         .from("product_external_links")

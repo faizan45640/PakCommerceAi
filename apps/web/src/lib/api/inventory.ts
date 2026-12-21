@@ -1,5 +1,9 @@
-import type { StockMovement } from "@pakcommerce/shared/inventory";
-import type { ApiListResponse } from "@pakcommerce/shared/api";
+import type {
+  AdjustStockInput,
+  StockAdjustmentResult,
+  StockMovement,
+} from "@pakcommerce/shared/inventory";
+import type { ApiDataResponse, ApiListResponse } from "@pakcommerce/shared/api";
 
 import { apiFetch } from "./api-client";
 
@@ -37,4 +41,15 @@ export async function fetchStockMovements(params: StockMovementListParams): Prom
     meta: response.meta,
     nextCursor: response.nextCursor,
   };
+}
+
+export async function adjustStockApi(input: AdjustStockInput): Promise<StockAdjustmentResult> {
+  const response = await apiFetch<ApiDataResponse<StockAdjustmentResult>>(
+    "/api/v1/inventory/adjustments",
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    },
+  );
+  return response.data;
 }

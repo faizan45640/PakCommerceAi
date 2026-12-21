@@ -495,6 +495,59 @@ export async function importNormalizedExternalProduct(
   return upsertExternalProduct(auth, store, product);
 }
 
+/** Matches imported category names to workspace categories, creating missing ones cleanly. */
+async function ensureWorkspaceCategories(
+  auth: SellerContext,
+  workspaceId: string,
+  names: string[] | undefined,
+): Promise<string[]> {
+  const cleaned = [...new Set((names ?? []).map((n) => n.trim()).filter(Boolean))];
+  if (cleaned.length === 0) return [];
+
+  const { data: existingRows } = await untyped(auth.db)
+    .from("categories")
+    .select("id, name, slug")
+    .eq("workspace_id", workspaceId);
+
+  const bySlug = new Map<string, string>();
+  const byName = new Map<string, string>();
+  for (const row of (existingRows ?? []) as Array<{ id: string; name: string; slug: string }>) {
+    bySlug.set(row.slug.toLowerCase(), row.id);
+    byName.set(row.name.trim().toLowerCase(), row.id);
+  }
+
+  const ids: string[] = [];
+  for (const name of cleaned) {
+    const slug = slugifyTitle(name);
+    const existingId = byName.get(name.toLowerCase()) ?? bySlug.get(slug);
+    if (existingId) {
+      ids.push(existingId);
+      continue;
+    }
+
+    const { data: inserted, error } = await untyped(auth.db)
+      .from("categories")
+      .insert({
+        workspace_id: workspaceId,
+        seller_id: auth.sellerId,
+        name: name.slice(0, 120),
+        slug: slug.slice(0, 150),
+        channel_mappings: {},
+      })
+      .select("id")
+      .maybeSingle();
+
+    if (!error && inserted?.id) {
+      const newId = inserted.id as string;
+      bySlug.set(slug, newId);
+      byName.set(name.toLowerCase(), newId);
+      ids.push(newId);
+    }
+  }
+
+  return [...new Set(ids)];
+}
+
 async function upsertExternalProduct(
   auth: SellerContext,
   store: StoreRow,
@@ -523,8 +576,26 @@ async function upsertExternalProduct(
     sync_enabled: boolean;
   }>;
 
+  const importedCategoryIds = await ensureWorkspaceCategories(
+    auth,
+    store.workspace_id,
+    product.categories,
+  );
+
   if (linkList.length > 0) {
     const productId = linkList[0]!.product_id;
+    let mergedCategoryIds: string[] | undefined;
+    if (importedCategoryIds.length > 0) {
+      const { data: existingProd } = await auth.db
+        .from("products")
+        .select("category_ids")
+        .eq("id", productId)
+        .eq("workspace_id", store.workspace_id)
+        .maybeSingle();
+      const currentIds = (existingProd?.category_ids as string[] | null) ?? [];
+      mergedCategoryIds = [...new Set([...currentIds, ...importedCategoryIds])];
+    }
+
     await auth.db
       .from("products")
       .update({
@@ -532,6 +603,7 @@ async function upsertExternalProduct(
         description: product.description,
         status: product.status,
         tags: product.tags,
+        ...(mergedCategoryIds ? { category_ids: mergedCategoryIds } : {}),
       })
       .eq("id", productId)
       .eq("workspace_id", store.workspace_id);
@@ -643,7 +715,7 @@ async function upsertExternalProduct(
       description: product.description,
       status: product.status,
       tags: product.tags,
-      categoryIds: [],
+      categoryIds: importedCategoryIds,
       options: [],
       images: product.imageUrl
         ? [

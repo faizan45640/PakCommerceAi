@@ -81,4 +81,51 @@ describe("stockSentMessage", () => {
       tone: "info",
     });
   });
+
+  it("explains specific skip reasons when provided", () => {
+    expect(
+      stockSentMessage(
+        {
+          updated: 0,
+          failed: 0,
+          skipReasons: { notListed: 0, paused: 0, conflict: 0, untracked: 2 },
+          errors: [],
+        },
+        "My Shopify",
+      ),
+    ).toEqual({
+      text: "Nothing was sent: stock tracking is off for this product. Enable tracking and set a quantity first.",
+      tone: "warning",
+    });
+
+    expect(
+      stockSentMessage(
+        {
+          updated: 0,
+          failed: 0,
+          skipReasons: { notListed: 0, paused: 0, conflict: 1, untracked: 0 },
+          errors: [],
+        },
+        "My Woo",
+      ),
+    ).toEqual({
+      text: "Nothing was sent: resolve the open stock conflict on My Woo first.",
+      tone: "warning",
+    });
+
+    expect(
+      stockSentMessage(
+        {
+          updated: 0,
+          failed: 0,
+          skipReasons: { notListed: 0, paused: 1, conflict: 0, untracked: 0 },
+          errors: [],
+        },
+        "My Shopify",
+      ),
+    ).toEqual({
+      text: "Nothing was sent: stock updates are paused on My Shopify.",
+      tone: "info",
+    });
+  });
 });

@@ -2,13 +2,15 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, ChevronUp, Package, Plus, RefreshCw } from "lucide-react";
-import type { ProductListItem, Workspace } from "@pakcommerce/shared";
+import type { Category, ProductListItem, Workspace } from "@pakcommerce/shared";
 import { toast } from "sonner";
 
 import { EmptyState } from "@/components/dashboard/empty-state";
 import { LoadingState } from "@/components/dashboard/loading-state";
 import { PageHeader } from "@/components/dashboard/page-header";
+import { QuickStockDialog } from "@/components/inventory/quick-stock-dialog";
 import { Button } from "@/components/ui/button";
+import { fetchCategories } from "@/lib/api/categories";
 import {
   fetchCurrentWorkspace,
   fetchProducts,
@@ -36,6 +38,8 @@ export default function ProductsPage() {
   const [statusFilter, setStatusFilter] = useState("all");
   const [stockFilter, setStockFilter] = useState("all");
   const [sourceFilter, setSourceFilter] = useState<ProductSourceFilter>("all");
+  const [categoryFilter, setCategoryFilter] = useState("all");
+  const [categories, setCategories] = useState<Category[]>([]);
   const [sortBy, setSortBy] = useState("updated_desc");
 
   // Store Links (Shopify / WooCommerce / PakCommerce only)
@@ -52,8 +56,9 @@ export default function ProductsPage() {
   const [productToEdit, setProductToEdit] = useState<ProductListItem | null>(null);
   const studioRef = useRef<HTMLDivElement | null>(null);
 
-  // Archive Dialog State
+  // Archive & Quick Stock Dialog State
   const [productToArchive, setProductToArchive] = useState<ProductListItem | null>(null);
+  const [productForStock, setProductForStock] = useState<ProductListItem | null>(null);
 
   // 1. Initial Boot: Load Workspace ONCE on mount
   useEffect(() => {
@@ -92,13 +97,15 @@ export default function ProductsPage() {
 
         const statuses = statusFilter !== "all" ? [statusFilter] : undefined;
         const inventoryStates = stockFilter !== "all" ? [stockFilter] : undefined;
+        const categoryIds = categoryFilter !== "all" ? [categoryFilter] : undefined;
 
-        const [result, links] = await Promise.all([
+        const [result, links, loadedCategories] = await Promise.all([
           fetchProducts({
             workspaceId: wsId,
             query: searchQuery.trim() || undefined,
             statuses,
             inventoryStates,
+            categoryIds,
             sort: sortBy,
             limit: 100,
           }),
@@ -106,11 +113,16 @@ export default function ProductsPage() {
             console.error("[products] failed to load store links:", err);
             return {};
           }),
+          fetchCategories(wsId).catch((err) => {
+            console.error("[products] failed to load categories:", err);
+            return [];
+          }),
         ]);
 
         setProducts(result.items);
         setTotalCount(result.meta.total);
         setStoreLinksByProduct(links);
+        setCategories(loadedCategories);
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : "Failed to load products.";
         setErrorMessage(msg);
@@ -118,7 +130,7 @@ export default function ProductsPage() {
         setIsProductsLoading(false);
       }
     },
-    [searchQuery, statusFilter, stockFilter, sortBy],
+    [searchQuery, statusFilter, stockFilter, categoryFilter, sortBy],
   );
 
   // Trigger product fetch when filters change (instant for tabs, debounced for text search)
@@ -157,6 +169,7 @@ export default function ProductsPage() {
       const result = await syncSingleProduct(workspace.id, product.id);
       const { text, tone } = stockSentMessage(result);
       toast[tone](`${product.title}: ${text}`);
+      void loadProducts(workspace.id);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Couldn't send stock to your stores.");
     } finally {
@@ -280,6 +293,9 @@ export default function ProductsPage() {
         onStockChange={setStockFilter}
         sourceFilter={sourceFilter}
         onSourceChange={setSourceFilter}
+        categories={categories}
+        categoryFilter={categoryFilter}
+        onCategoryChange={setCategoryFilter}
         sortBy={sortBy}
         onSortChange={setSortBy}
         onRefresh={handleRefresh}
@@ -319,6 +335,7 @@ export default function ProductsPage() {
                   setStatusFilter("all");
                   setStockFilter("all");
                   setSourceFilter("all");
+                  setCategoryFilter("all");
                 }}
               >
                 Reset Filters
@@ -334,13 +351,28 @@ export default function ProductsPage() {
       ) : (
         <ProductTable
           products={visibleProducts}
+          categories={categories}
           storeLinksByProduct={storeLinksByProduct}
           syncingProductId={syncingProductId}
           onSyncProduct={(p) => void handleSyncProduct(p)}
+          onAdjustStock={(p) => setProductForStock(p)}
           onEdit={handleOpenEditStudio}
           onArchive={(p) => setProductToArchive(p)}
         />
       )}
+
+      {workspace ? (
+        <QuickStockDialog
+          workspaceId={workspace.id}
+          productId={productForStock?.id ?? null}
+          productTitle={productForStock?.title}
+          hasLinkedStores={
+            productForStock ? (storeLinksByProduct[productForStock.id]?.length ?? 0) > 0 : false
+          }
+          onClose={() => setProductForStock(null)}
+          onSaved={handleRefresh}
+        />
+      ) : null}
 
       {/* Product Archive Confirmation Modal (kept light & contextual) */}
       <ProductArchiveDialog

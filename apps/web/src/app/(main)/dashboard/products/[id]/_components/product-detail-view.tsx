@@ -47,9 +47,9 @@ function renderSolidStatusBadge(status: string) {
   switch (status) {
     case "active":
       return (
-        <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-3 py-1 text-xs font-bold text-white shadow-2xs">
-          <span className="size-2 rounded-full bg-white animate-pulse" />
-          Live (Active)
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-3 py-1 text-xs font-medium text-white shadow-2xs">
+          <span className="size-1.5 rounded-full bg-white" />
+          Live
         </span>
       );
     case "draft":
