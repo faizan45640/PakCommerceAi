@@ -355,6 +355,12 @@ async function upsertExternalProduct(
 ): Promise<"created" | "updated" | "skipped"> {
   if (product.variants.length === 0) return "skipped";
   const nowIso = new Date().toISOString();
+  const providerLabel =
+    store.provider === "shopify"
+      ? "Shopify"
+      : store.provider === "woocommerce"
+        ? "WooCommerce"
+        : "Demo Store";
 
   const { data: existingLinks } = await untyped(auth.db)
     .from("product_external_links")
@@ -391,12 +397,6 @@ async function upsertExternalProduct(
       const variantId = link.variant_id;
 
       const nextQty = ext.trackInventory ? Math.max(0, ext.quantityOnHand ?? 0) : null;
-      const providerLabel =
-        store.provider === "shopify"
-          ? "Shopify"
-          : store.provider === "woocommerce"
-            ? "WooCommerce"
-            : "Demo Store";
 
       await untyped(auth.db)
         .from("product_variants")
@@ -510,13 +510,14 @@ async function upsertExternalProduct(
         v.compareAtAmountMinor !== null
           ? { amountMinor: v.compareAtAmountMinor, currency: "PKR" }
           : null,
-      costPrice: null,
       optionValues: [],
-      quantityOnHand: v.trackInventory ? (v.quantityOnHand ?? 0) : null,
-      trackInventory: v.trackInventory,
-      lowStockThreshold: 3,
+      inventory: {
+        trackInventory: v.trackInventory,
+        quantityOnHand: v.trackInventory ? (v.quantityOnHand ?? 0) : null,
+        lowStockThreshold: 3,
+      },
       position: index,
-      status: "active",
+      status: "active" as const,
     })),
   });
 

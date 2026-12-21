@@ -298,6 +298,21 @@ describe("agent turn", () => {
     expect(state.conversation).toEqual({ state: "human_takeover", handoff_reason: "AI unavailable" });
   });
 
+  it("retries a Render cold-start 502 and still replies", async () => {
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ error: "Bad Gateway" }, 502))
+      .mockResolvedValueOnce(jsonResponse(agentOk()));
+
+    scheduleAgentTurn(turn(), deps(fetchImpl as unknown as typeof fetch, { coldStartRetryMs: 0 }));
+    await whenAgentIdle();
+
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(provider.sent).toHaveLength(1);
+    expect(provider.sent[0]).toMatchObject({ to: PHONE, body: "Yes, it is in stock." });
+    expect(state.conversation.state).toBe("ai_active");
+  });
+
   it("hands off when the agent times out", async () => {
     const hang = vi.fn(
       (_url: string, init: RequestInit) =>
