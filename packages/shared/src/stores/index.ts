@@ -190,3 +190,28 @@ export const syncGroupPushResultSchema = z.object({
   errors: z.array(z.string()),
 });
 export type SyncGroupPushResult = z.infer<typeof syncGroupPushResultSchema>;
+
+/**
+ * One product option whose stock differs between PakCommerce and a store
+ * because both changed. Automatic stock updates to that store pause for this
+ * option until the seller picks a number (`keep_central` or `keep_store`).
+ */
+export const stockConflictSchema = z.object({
+  /** The store link to resolve: `POST /stores/conflicts/:linkId/resolve`. */
+  linkId: z.uuid(),
+  storeId: z.uuid(),
+  storeName: z.string(),
+  provider: storeProviderSchema,
+  productId: z.uuid(),
+  productTitle: z.string(),
+  variantId: z.uuid(),
+  /** Null for a product with a single default option. */
+  variantTitle: z.string().nullable(),
+  sku: z.string().nullable(),
+  /** PakCommerce's count. Null when the option does not track stock. */
+  pakcommerceQuantity: z.number().int().nullable(),
+  /** The count the store reported. */
+  storeQuantity: z.number().int(),
+  detectedAt: z.string().nullable(),
+});
+export type StockConflict = z.infer<typeof stockConflictSchema>;

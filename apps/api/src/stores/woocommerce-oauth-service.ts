@@ -76,7 +76,7 @@ export async function startWooCommerceOAuth(
   if (stateErr) throw new Error(stateErr.message, { cause: stateErr });
 
   const callbackUrl = `${resolveApiPublicUrl(request)}/api/v1/stores/woocommerce/callback`;
-  const returnUrl = `${resolveWebAppUrl()}/dashboard/settings?woocommerce=connected`;
+  const returnUrl = `${resolveWebAppUrl()}/dashboard/store-sync?woocommerce=connected`;
 
   const installUrl = buildWooCommerceAuthorizeUrl({
     storeUrl,

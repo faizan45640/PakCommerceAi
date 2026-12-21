@@ -2,25 +2,22 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { Plus, RefreshCw, Settings2 } from "lucide-react";
-import { toast } from "sonner";
+import { ArrowLeftRight, Plus } from "lucide-react";
 import type { ProductListItem, StoreSummary } from "@pakcommerce/shared";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { LoadingState } from "@/components/dashboard/loading-state";
 import { PageHeader } from "@/components/dashboard/page-header";
+import { StockConflictsCard } from "@/components/store-sync/stock-conflicts-card";
 import { fetchStockMovements, type StockMovementListResult } from "@/lib/api/inventory";
 import { fetchProducts, fetchCurrentWorkspace } from "@/lib/api/products";
-import { fetchStores, syncStoreProducts } from "@/lib/api/stores";
+import { fetchStores } from "@/lib/api/stores";
 
 import { InventoryKpiCards } from "./inventory-kpi-cards";
 import { InventoryStockLevels } from "./inventory-stock-levels";
 import { LowStockAlerts } from "./low-stock-alerts";
-import { OversellingFlags } from "./overselling-flags";
-import { PartnerAccessLog } from "./partner-access-log";
 import { StockHistory } from "./stock-history";
-import { SyncRules } from "./sync-rules";
 import { SyncStatus } from "./sync-status";
 
 interface InventoryData {
@@ -40,7 +37,6 @@ export function InventoryDashboard() {
   const [isLoading, setIsLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
   const [tick, setTick] = React.useState(0);
-  const [syncBusy, setSyncBusy] = React.useState(false);
 
   const refresh = React.useCallback(() => setTick((value) => value + 1), []);
 
@@ -93,57 +89,19 @@ export function InventoryDashboard() {
     };
   }, [tick]);
 
-  async function handleSyncAll() {
-    if (!data || syncBusy) return;
-    const connected = data.stores.filter((store) => store.status === "connected");
-    if (connected.length === 0) {
-      toast.info("No connected stores to sync.");
-      return;
-    }
-    setSyncBusy(true);
-    try {
-      const results = await Promise.allSettled(
-        connected.map((store) => syncStoreProducts(data.workspaceId, store.id)),
-      );
-      const succeeded = results.filter((result) => result.status === "fulfilled").length;
-      const failed = results.length - succeeded;
-      if (failed === 0) {
-        toast.success(`Synced ${succeeded} store${succeeded === 1 ? "" : "s"}.`);
-      } else if (succeeded > 0) {
-        toast.warning(`Synced ${succeeded} store${succeeded === 1 ? "" : "s"}, ${failed} failed.`);
-      } else {
-        toast.error(`Sync failed for ${failed} store${failed === 1 ? "" : "s"}.`);
-      }
-      refresh();
-    } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Could not sync stores.");
-    } finally {
-      setSyncBusy(false);
-    }
-  }
-
   const connectedStores = data?.stores.filter((store) => store.status === "connected").length ?? 0;
 
   return (
     <div className="flex flex-col gap-4">
       <PageHeader
         title="Inventory"
-        description="Monitor stock levels, sync status, and inventory history across your connected stores."
+        description="Stock levels, stock problems that need you, and the history of every stock change."
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={!data || syncBusy || connectedStores === 0}
-              onClick={() => void handleSyncAll()}
-            >
-              <RefreshCw className={syncBusy ? "size-4 animate-spin" : "size-4"} />
-              {syncBusy ? "Syncing…" : "Sync All Stores"}
-            </Button>
             <Button asChild size="sm" variant="outline">
-              <Link href="/dashboard/settings">
-                <Settings2 className="size-4" />
-                Sync Settings
+              <Link href="/dashboard/store-sync">
+                <ArrowLeftRight className="size-4" />
+                Store Sync
               </Link>
             </Button>
             <Button asChild size="sm">
@@ -194,22 +152,20 @@ export function InventoryDashboard() {
               <LowStockAlerts items={data.lowStockItems} total={data.lowStockTotal} />
             </div>
             <div className="xl:col-span-6">
-              <OversellingFlags />
+              <StockConflictsCard
+                workspaceId={data.workspaceId}
+                className="h-full"
+                onResolved={(resolution) => {
+                  // Keeping the store's number changed PakCommerce stock: reload the counts.
+                  if (resolution === "keep_store") refresh();
+                }}
+              />
             </div>
           </div>
 
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
             <div className="xl:col-span-12">
               <StockHistory movements={data.movements.items} total={data.movements.meta.total} />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
-            <div className="xl:col-span-6">
-              <SyncRules workspaceId={data.workspaceId} stores={data.stores} />
-            </div>
-            <div className="xl:col-span-6">
-              <PartnerAccessLog workspaceId={data.workspaceId} stores={data.stores} />
             </div>
           </div>
         </>

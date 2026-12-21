@@ -188,10 +188,10 @@ export async function pushSyncGroupInventory(
   const result = await pushVariantsToStores(workspaceId, group.variantIds, group.storeIds);
   const summary =
     result.failed > 0
-      ? `${result.updated} updated · ${result.failed} need attention`
+      ? `Sent ${result.updated} · ${result.failed} couldn't be sent`
       : result.updated > 0
-        ? `Updated stock for ${result.updated} option${result.updated === 1 ? "" : "s"}`
-        : "No linked store items needed an update";
+        ? `Sent stock for ${result.updated} item${result.updated === 1 ? "" : "s"}`
+        : "Nothing to send: not listed on these stores yet";
 
   const nowIso = new Date().toISOString();
   await untyped(auth.db)
@@ -279,16 +279,16 @@ export async function pushSingleProductInventory(
 
   const variantIds = ((variants ?? []) as Array<{ id: string }>).map((v) => v.id);
   if (variantIds.length === 0) {
-    return { updated: 0, skipped: 0, failed: 0, summary: "No product options found.", errors: [] };
+    return { updated: 0, skipped: 0, failed: 0, summary: "This product has no sizes or options to send.", errors: [] };
   }
 
   const result = await pushVariantsToStores(workspaceId, variantIds, storeIds);
   const summary =
     result.failed > 0
-      ? `Updated ${result.updated} · ${result.failed} need attention`
+      ? `Sent ${result.updated} · ${result.failed} couldn't be sent`
       : result.updated > 0
-        ? `Synced stock for ${result.updated} option${result.updated === 1 ? "" : "s"}`
-        : "Not linked to any connected store yet";
+        ? `Sent stock for ${result.updated} item${result.updated === 1 ? "" : "s"}`
+        : "Not listed on a connected store yet";
 
   return {
     updated: result.updated,
