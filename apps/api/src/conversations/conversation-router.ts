@@ -165,14 +165,13 @@ conversationRouter.post("/:id/read", async (request, response, next) => {
 });
 
 /**
- * Dev/demo only: wipes a conversation's messages and LangGraph checkpoint memory
- * and returns the thread to `ai_active`, leaving confirmed orders untouched.
- * Gated by the same `ENABLE_MOCK_INBOUND` flag as mock-inbound (404 in prod unless opted in).
+ * Wipes a conversation's messages and LangGraph checkpoint memory and returns
+ * the thread to `ai_active`, leaving confirmed orders untouched. Authenticated
+ * sellers may reset their own threads (ownership is proven via RLS first).
+ * Unlike mock-inbound, this is not gated by `ENABLE_MOCK_INBOUND`.
  */
 conversationRouter.post("/:id/reset", async (request, response, next) => {
   try {
-    if (!isMockInboundEnabled()) throw new NotFoundError("Unknown API endpoint.");
-
     const auth = sellerContext(request);
     const id = parseOrThrow(idSchema, request.params.id, "conversation id");
     const { workspaceId } = parseOrThrow(workspaceQuerySchema, request.query, "conversation query");

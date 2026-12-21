@@ -35,6 +35,11 @@ import { loadSalesAgentSettings } from "./settings-service.js";
 
 // 90s covers Render free-tier cold starts (~45s) while staying under the 2-min unanswered sweep.
 export const AGENT_TIMEOUT_MS = 90_000;
+/** How many times to retry /agent/respond when Render returns a cold-start gateway error. */
+export const AGENT_COLD_START_RETRIES = 2;
+/** Pause between cold-start retries so the free-tier ML service can finish booting. */
+export const AGENT_COLD_START_RETRY_MS = 8_000;
+const TRANSIENT_AGENT_STATUSES = new Set([502, 503, 504]);
 export const HISTORY_LIMIT = 20;
 export const AI_UNAVAILABLE = "AI unavailable";
 
@@ -52,6 +57,8 @@ export interface PipelineDeps {
   fetchImpl?: typeof fetch;
   env?: NodeJS.ProcessEnv;
   timeoutMs?: number;
+  /** Override cold-start retry pause (tests). */
+  coldStartRetryMs?: number;
 }
 
 const agentResponseSchema = z.object({
@@ -272,6 +279,10 @@ async function loadHistory(
     }));
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 /** The agent's answer, or null when it is unreachable, slow, or answers badly. */
 async function callAgent(
   body: Record<string, unknown>,
@@ -286,27 +297,47 @@ async function callAgent(
     return null;
   }
 
-  try {
-    const res = await (deps.fetchImpl ?? fetch)(`${baseUrl.replace(/\/+$/, "")}/agent/respond`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(deps.timeoutMs ?? AGENT_TIMEOUT_MS),
-    });
-    if (!res.ok) {
-      console.error("agent call failed", conversationId, res.status);
+  const url = `${baseUrl.replace(/\/+$/, "")}/agent/respond`;
+  const fetchImpl = deps.fetchImpl ?? fetch;
+  const attempts = 1 + AGENT_COLD_START_RETRIES;
+
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      const res = await fetchImpl(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(deps.timeoutMs ?? AGENT_TIMEOUT_MS),
+      });
+      if (!res.ok) {
+        // Render free-tier ML often answers 502/503 while the dyno is still booting.
+        const retryable = TRANSIENT_AGENT_STATUSES.has(res.status) && attempt < attempts;
+        console.error(
+          "agent call failed",
+          conversationId,
+          res.status,
+          retryable ? `retry ${attempt}/${attempts}` : "giving_up",
+        );
+        if (retryable) {
+          await sleep(deps.coldStartRetryMs ?? AGENT_COLD_START_RETRY_MS);
+          continue;
+        }
+        return null;
+      }
+      const parsed = agentResponseSchema.safeParse(await res.json());
+      if (!parsed.success) {
+        console.error("agent response invalid", conversationId);
+        return null;
+      }
+      return parsed.data;
+    } catch (error) {
+      // Timeouts and hard network failures are not cold-start signals — do not retry.
+      console.error("agent call failed", conversationId, error instanceof Error ? error.name : "error");
       return null;
     }
-    const parsed = agentResponseSchema.safeParse(await res.json());
-    if (!parsed.success) {
-      console.error("agent response invalid", conversationId);
-      return null;
-    }
-    return parsed.data;
-  } catch (error) {
-    console.error("agent call failed", conversationId, error instanceof Error ? error.name : "error");
-    return null;
   }
+
+  return null;
 }
 
 /** Sends through the active provider, then records the outbound `ai` message. True when it was delivered to the provider. */

@@ -206,9 +206,9 @@ export function ConversationThread({
       setOlderCursor(null);
       setDraft("");
       onUpdatedRef.current?.(fresh);
-      toast.success("Chat & agent memory reset for testing");
+      toast.success("Chat & agent memory reset");
     } catch (err: unknown) {
-      toast.error(err instanceof ApiRequestError ? err.message : "Reset is disabled in this environment.");
+      toast.error(err instanceof ApiRequestError ? err.message : "Could not reset this chat.");
     } finally {
       setIsResetting(false);
     }
@@ -397,7 +397,7 @@ export function ConversationThread({
                 onClick={() => void resetThread()}
               >
                 <RotateCcw className="mr-2 size-3.5" />
-                {isResetting ? "Resetting…" : "Reset chat (dev)"}
+                {isResetting ? "Resetting…" : "Reset chat"}
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
