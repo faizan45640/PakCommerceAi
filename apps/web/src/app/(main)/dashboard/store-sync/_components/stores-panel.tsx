@@ -30,6 +30,8 @@ import { cn } from "@/lib/utils";
 
 import { PROVIDER_LABELS, ProviderIcon } from "@/components/store-sync/store-provider";
 
+import { InboundOffersCard } from "./inbound-offers-card";
+
 const TONE_CLASS: Record<ImportTone, string> = {
   good: "border-emerald-600/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
   warning: "border-amber-600/40 bg-amber-500/10 text-amber-700 dark:text-amber-300",
@@ -132,6 +134,15 @@ export function StoresPanel({ workspaceId, stores, onStoresChange, onConnectClic
 
   return (
     <div className="flex flex-col gap-4">
+      <InboundOffersCard
+        workspaceId={workspaceId}
+        onAccepted={() => {
+          // Refresh import history + store product counts after Allow.
+          fetchSyncLogs(workspaceId)
+            .then(setLogs)
+            .catch(() => {});
+        }}
+      />
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-sm">
@@ -139,8 +150,8 @@ export function StoresPanel({ workspaceId, stores, onStoresChange, onConnectClic
             Your stores
           </CardTitle>
           <CardDescription className="text-xs">
-            Stock goes out to these stores by itself. Use &quot;Import products&quot; only when you want to bring a
-            store&apos;s products into PakCommerce.
+            Stock goes out to these stores by itself. New products from a store show up above for you to Allow.
+            Use &quot;Import products&quot; for a full catalog pull.
           </CardDescription>
         </CardHeader>
         <CardContent>

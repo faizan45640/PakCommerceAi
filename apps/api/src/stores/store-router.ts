@@ -45,6 +45,11 @@ import {
   pushSyncGroupInventory,
 } from "./sync-group-service.js";
 import {
+  acceptInboundOffer,
+  dismissInboundOffer,
+  listInboundOffers,
+} from "./inbound-offers.js";
+import {
   connectStore,
   disconnectStore,
   listStores,
@@ -175,6 +180,38 @@ storeRouter.get("/sync-logs", async (request, response, next) => {
     const limit =
       request.query.limit !== undefined ? Number(request.query.limit) : 30;
     response.json({ data: await listSyncLogs(auth, workspaceId, storeId, limit) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+storeRouter.get("/inbound-offers", async (request, response, next) => {
+  try {
+    const auth = sellerContext(request);
+    const { workspaceId } = parseOrThrow(workspaceQuerySchema, request.query, "inbound offers query");
+    response.json({ data: await listInboundOffers(auth, workspaceId) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+storeRouter.post("/inbound-offers/:id/accept", async (request, response, next) => {
+  try {
+    const auth = sellerContext(request);
+    const offerId = parseOrThrow(idSchema, request.params.id, "offer id");
+    const { workspaceId } = parseOrThrow(workspaceQuerySchema, request.query, "accept offer query");
+    response.json({ data: await acceptInboundOffer(auth, workspaceId, offerId) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+storeRouter.post("/inbound-offers/:id/dismiss", async (request, response, next) => {
+  try {
+    const auth = sellerContext(request);
+    const offerId = parseOrThrow(idSchema, request.params.id, "offer id");
+    const { workspaceId } = parseOrThrow(workspaceQuerySchema, request.query, "dismiss offer query");
+    response.json({ data: await dismissInboundOffer(auth, workspaceId, offerId) });
   } catch (error) {
     next(error);
   }

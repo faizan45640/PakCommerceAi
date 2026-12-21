@@ -481,6 +481,20 @@ async function linkExternalProductBySlug(
   return true;
 }
 
+/**
+ * Import one already-normalized store product (used by seller "Allow" on
+ * inbound offers and by full-store Import).
+ */
+export async function importNormalizedExternalProduct(
+  auth: SellerContext,
+  workspaceId: string,
+  storeId: string,
+  product: NormalizedExternalProduct,
+): Promise<"created" | "updated" | "skipped"> {
+  const store = await assertStoreOwned(auth, workspaceId, storeId);
+  return upsertExternalProduct(auth, store, product);
+}
+
 async function upsertExternalProduct(
   auth: SellerContext,
   store: StoreRow,

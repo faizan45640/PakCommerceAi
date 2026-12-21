@@ -9,6 +9,10 @@ import express, { Router } from "express";
 import { createApiSupabaseAdminClient } from "../lib/supabase.js";
 import { readStoreCredentialsSecret, readVaultSecret } from "./credential-vault.js";
 import { importExternalOrder, mapWooCommerceOrderPayload } from "./external-order-import.js";
+import {
+  normalizeWooCommerceProductPayload,
+  recordInboundProductOffer,
+} from "./inbound-offers.js";
 import { applyInboundStoreStock } from "./store-inbound.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -135,7 +139,10 @@ export function createWooCommerceWebhookRouter(): Router {
         const nowIso = new Date().toISOString();
         if (topic === "order.created") {
           await importExternalOrder(mapWooCommerceOrderPayload(matched, payload));
-        } else if (topic === "product.updated" && payload.id !== undefined) {
+        } else if (
+          (topic === "product.updated" || topic === "product.created") &&
+          payload.id !== undefined
+        ) {
           const extProductId = String(payload.id);
           const { data: links } = await untyped(admin)
             .from("product_external_links")
@@ -143,14 +150,26 @@ export function createWooCommerceWebhookRouter(): Router {
             .eq("store_id", matched.id)
             .eq("external_product_id", extProductId);
 
-          const linkList = ((links ?? []) as Array<{
+          const allLinks = (links ?? []) as Array<{
             id: string;
             product_id: string;
             variant_id: string;
             external_variant_id: string;
             sync_enabled: boolean;
-          }>).filter((link) => link.sync_enabled);
-          if (linkList.length > 0) {
+          }>;
+          const linkList = allLinks.filter((link) => link.sync_enabled);
+          if (allLinks.length === 0) {
+            const normalized = normalizeWooCommerceProductPayload(payload);
+            if (normalized) {
+              await recordInboundProductOffer({
+                storeId: matched.id,
+                workspaceId: matched.workspace_id,
+                sellerId: matched.seller_id,
+                provider: "woocommerce",
+                product: normalized,
+              });
+            }
+          } else if (linkList.length > 0) {
             const productId = linkList[0]!.product_id;
             const rawStatus = String(payload.status ?? "").toLowerCase();
             const status =

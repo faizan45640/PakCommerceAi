@@ -5,6 +5,7 @@ import type {
   ShopifyInstallResponse,
   StockConflict,
   StoreImportSummary,
+  StoreInboundOffer,
   StoreSummary,
   SyncGroup,
   SyncGroupPushResult,
@@ -69,6 +70,39 @@ export async function fetchSyncLogs(workspaceId: string, storeId?: string): Prom
   const params = new URLSearchParams({ workspaceId });
   if (storeId) params.set("storeId", storeId);
   const response = await apiFetch<ApiDataResponse<SyncLog[]>>(`/api/v1/stores/sync-logs?${params.toString()}`);
+  return response.data;
+}
+
+export async function fetchInboundOffers(workspaceId: string): Promise<StoreInboundOffer[]> {
+  const params = new URLSearchParams({ workspaceId });
+  const response = await apiFetch<ApiDataResponse<StoreInboundOffer[]>>(
+    `/api/v1/stores/inbound-offers?${params.toString()}`,
+  );
+  return response.data;
+}
+
+export async function acceptInboundOffer(
+  workspaceId: string,
+  offerId: string,
+): Promise<{ offer: StoreInboundOffer; outcome: "created" | "updated" | "skipped" }> {
+  const params = new URLSearchParams({ workspaceId });
+  const response = await apiFetch<
+    ApiDataResponse<{ offer: StoreInboundOffer; outcome: "created" | "updated" | "skipped" }>
+  >(`/api/v1/stores/inbound-offers/${encodeURIComponent(offerId)}/accept?${params.toString()}`, {
+    method: "POST",
+  });
+  return response.data;
+}
+
+export async function dismissInboundOffer(
+  workspaceId: string,
+  offerId: string,
+): Promise<StoreInboundOffer> {
+  const params = new URLSearchParams({ workspaceId });
+  const response = await apiFetch<ApiDataResponse<StoreInboundOffer>>(
+    `/api/v1/stores/inbound-offers/${encodeURIComponent(offerId)}/dismiss?${params.toString()}`,
+    { method: "POST" },
+  );
   return response.data;
 }
 
