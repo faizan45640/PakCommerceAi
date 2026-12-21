@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import type { SellerContext } from "../../../middleware/seller-context.js";
+import { pushProductEditsToConnectedStores } from "../../../stores/channel-control-service.js";
 
 export const updateProductPriceInputSchema = z.object({
   variantId: z.string().describe("UUID of the product variant whose price is being updated"),
@@ -60,7 +61,7 @@ export function updateProductPriceTool(auth: SellerContext) {
         .from("product_variants")
         .update(updatePayload)
         .eq("id", variantId)
-        .select("id, product_id, title, price_amount_minor, price_currency, compare_at_price_amount_minor")
+        .select("id, product_id, workspace_id, title, price_amount_minor, price_currency, compare_at_price_amount_minor")
         .single();
 
       if (error) {
@@ -72,11 +73,22 @@ export function updateProductPriceTool(auth: SellerContext) {
         };
       }
 
+      if (data.workspace_id && data.product_id) {
+        void pushProductEditsToConnectedStores(data.workspace_id, data.product_id, {
+          variants: [
+            {
+              variantId: data.id,
+              priceAmountMinor: data.price_amount_minor,
+            },
+          ],
+        });
+      }
+
       const updatedPricePkr = (data.price_amount_minor / 100).toLocaleString("en-PK");
       const displayVariant = data.title || variantTitle;
       return {
         status: "success",
-        message: `The price of "${productTitle}${displayVariant ? ` (${displayVariant})` : ""}" is now Rs. ${updatedPricePkr}.`,
+        message: `The price of "${productTitle}${displayVariant ? ` (${displayVariant})` : ""}" is now Rs. ${updatedPricePkr} and syncing to connected stores.`,
         variantId: data.id,
         productId: data.product_id,
         variantTitle: displayVariant,

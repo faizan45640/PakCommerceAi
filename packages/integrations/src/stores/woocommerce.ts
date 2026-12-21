@@ -28,6 +28,7 @@ interface WooProduct {
   sale_price?: string;
   manage_stock?: boolean;
   stock_quantity?: number | null;
+  categories?: Array<{ id?: number; name?: string; slug?: string }>;
   tags?: Array<{ name?: string }>;
   images?: Array<{ src?: string }>;
 }
@@ -216,6 +217,9 @@ export class WooCommerceStoreConnector implements StoreConnector {
           tags: (product.tags ?? [])
             .map((t) => t.name?.trim() ?? "")
             .filter(Boolean),
+          categories: (product.categories ?? [])
+            .map((c) => c.name?.trim() ?? "")
+            .filter(Boolean),
           imageUrl: product.images?.[0]?.src ?? null,
           variants,
         });
@@ -324,14 +328,58 @@ export class WooCommerceStoreConnector implements StoreConnector {
     return status === "active" ? "publish" : status === "archived" ? "trash" : "draft";
   }
 
+  private async resolveCategoryIds(names: string[] | undefined): Promise<Array<{ id: number }> | undefined> {
+    if (!names) return undefined;
+    const cleaned = [...new Set(names.map((n) => n.trim()).filter(Boolean))];
+    if (cleaned.length === 0) return [];
+
+    try {
+      const res = await this.request(this.endpoint("/products/categories?per_page=100"));
+      const existing = (await res.json()) as Array<{ id: number; name?: string; slug?: string }>;
+      const byName = new Map<string, number>();
+      for (const cat of Array.isArray(existing) ? existing : []) {
+        if (cat.name) byName.set(cat.name.trim().toLowerCase(), cat.id);
+      }
+
+      const ids: Array<{ id: number }> = [];
+      for (const name of cleaned) {
+        const key = name.toLowerCase();
+        const found = byName.get(key);
+        if (found) {
+          ids.push({ id: found });
+          continue;
+        }
+        try {
+          const created = await this.requestJson<{ id?: number }>(
+            "POST",
+            "/products/categories",
+            { name },
+            "category create",
+          );
+          if (created.id) {
+            byName.set(key, created.id);
+            ids.push({ id: created.id });
+          }
+        } catch {
+          // Ignore individual category creation failures (e.g. duplicate slug or restricted role).
+        }
+      }
+      return ids;
+    } catch {
+      return undefined;
+    }
+  }
+
   async createProduct(input: PublishProductInput): Promise<PublishedProductResult> {
     const wcStatus = this.wcStatus(input.status);
+    const wooCategories = await this.resolveCategoryIds(input.categories);
     const shared = {
       name: input.title,
       status: wcStatus,
       description: input.description ?? "",
       ...(input.imageUrl ? { images: [{ src: input.imageUrl }] } : {}),
       ...(input.tags.length > 0 ? { tags: input.tags.map((name) => ({ name })) } : {}),
+      ...(wooCategories && wooCategories.length > 0 ? { categories: wooCategories } : {}),
     };
 
     if (input.variants.length > 1) {
@@ -440,6 +488,10 @@ export class WooCommerceStoreConnector implements StoreConnector {
     if (input.description !== undefined) patch.description = input.description ?? "";
     if (input.status !== undefined) patch.status = this.wcStatus(input.status);
     if (input.tags !== undefined) patch.tags = input.tags.map((name) => ({ name }));
+    if (input.categories !== undefined) {
+      const wooCategories = await this.resolveCategoryIds(input.categories);
+      if (wooCategories !== undefined) patch.categories = wooCategories;
+    }
 
     for (const variant of input.variants ?? []) {
       const isVariation = variant.externalVariantId !== input.externalProductId;

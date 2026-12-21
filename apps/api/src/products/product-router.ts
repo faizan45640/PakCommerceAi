@@ -2,6 +2,7 @@ import {
   createProductInputSchema,
   productSearchQuerySchema,
   updateProductInputSchema,
+  updateProductVariantInputSchema,
 } from "@pakcommerce/shared";
 import { Router } from "express";
 
@@ -13,6 +14,7 @@ import {
   getProduct,
   listProducts,
   updateProduct,
+  updateProductVariant,
 } from "./product-service.js";
 
 /**
@@ -103,6 +105,23 @@ productRouter.patch("/:id", async (request, response, next) => {
     const input = parseOrThrow(updateProductInputSchema, request.body, "product update");
 
     response.json({ data: await updateProduct(auth, request.params.id, input) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+productRouter.patch("/:id/variants/:variantId", async (request, response, next) => {
+  try {
+    const auth = sellerContext(request);
+    const input = parseOrThrow(
+      updateProductVariantInputSchema,
+      request.body,
+      "variant update",
+    );
+
+    response.json({
+      data: await updateProductVariant(auth, request.params.id, request.params.variantId, input),
+    });
   } catch (error) {
     next(error);
   }

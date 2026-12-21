@@ -6,7 +6,11 @@ import { createApiSupabaseAdminClient } from "../lib/supabase.js";
 import type { SellerContext } from "../middleware/seller-context.js";
 import { buildShopifyConnectorOptions } from "./connector-options.js";
 import { readStoreCredentialsSecret } from "./credential-vault.js";
-import { enqueueProductEditPush, enqueueStockPush } from "./outbound-sync.js";
+import {
+  enqueueProductEditPush,
+  enqueueStockPush,
+  type ProductEditPatch,
+} from "./outbound-sync.js";
 import { setStoreStock } from "./store-stock.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -149,6 +153,44 @@ export async function setProductStoreSyncEnabled(
   if (error) throw new Error(error.message, { cause: error });
 }
 
+/** Resolves workspace category UUIDs to ordered category names (parent names included). */
+export async function resolveCategoryNamesForIds(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  db: any,
+  workspaceId: string,
+  categoryIds: string[],
+): Promise<string[]> {
+  if (categoryIds.length === 0) return [];
+  const { data } = await db
+    .from("categories")
+    .select("id, name, parent_id")
+    .eq("workspace_id", workspaceId);
+  const rows = (data ?? []) as Array<{ id: string; name: string; parent_id: string | null }>;
+  const byId = new Map(rows.map((r) => [r.id, r]));
+
+  const names: string[] = [];
+  const seen = new Set<string>();
+  const add = (name: string) => {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    names.push(trimmed);
+  };
+
+  for (const id of categoryIds) {
+    const cat = byId.get(id);
+    if (!cat) continue;
+    add(cat.name);
+    if (cat.parent_id) {
+      const parent = byId.get(cat.parent_id);
+      if (parent) add(parent.name);
+    }
+  }
+  return names;
+}
+
 /** 1-click Publish a central PakCommerce product out to a connected Shopify or WooCommerce store. */
 export async function publishProductToStore(
   auth: SellerContext,
@@ -179,7 +221,7 @@ export async function publishProductToStore(
         .maybeSingle(),
       auth.db
         .from("products")
-        .select("id, title, description, status, tags")
+        .select("id, title, description, status, tags, category_ids")
         .eq("id", productId)
         .eq("workspace_id", workspaceId)
         .maybeSingle(),
@@ -212,11 +254,18 @@ export async function publishProductToStore(
     buildShopifyConnectorOptions(storeId, workspaceId),
   );
 
+  const categories = await resolveCategoryNamesForIds(
+    auth.db,
+    workspaceId,
+    (product.category_ids as string[] | null) ?? [],
+  );
+
   const published = await connector.createProduct({
     title: product.title,
     description: product.description,
     status: product.status as "active" | "draft" | "archived",
     tags: product.tags ?? [],
+    ...(categories.length > 0 ? { categories } : {}),
     imageUrl: images?.[0]?.url ?? null,
     variants: variants.map((v) => ({
       localVariantId: v.id,
@@ -470,16 +519,11 @@ export async function resolveStockConflict(
   return { message: `Updated ${store.name as string} stock to ${centralQty}.` };
 }
 
-/** Pushes title, description, status, or tag edits outbound to all enabled linked stores (queued when Redis is configured). */
+/** Pushes title, description, status, tags, or variant price/SKU edits outbound to all enabled linked stores (queued when Redis is configured). */
 export async function pushProductEditsToConnectedStores(
   workspaceId: string,
   productId: string,
-  patch: {
-    title?: string;
-    description?: string | null;
-    status?: "active" | "draft" | "archived";
-    tags?: string[];
-  },
+  patch: ProductEditPatch,
 ): Promise<void> {
   try {
     await enqueueProductEditPush({ workspaceId, productId, patch });

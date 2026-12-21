@@ -222,6 +222,19 @@ export const upsertProductVariantInputSchema =
     id: idSchema.optional(),
   });
 
+export const updateProductVariantInputSchema = z.object({
+  title: trimmedText.min(1).max(160).optional(),
+  sku: nullableText.optional(),
+  barcode: nullableText.optional(),
+  status: productVariantStatusSchema.optional(),
+  price: moneySchema.optional(),
+  compareAtPrice: moneySchema.nullable().optional(),
+  trackInventory: z.boolean().optional(),
+  quantityOnHand: z.int().nonnegative().nullable().optional(),
+  lowStockThreshold: z.int().nonnegative().nullable().optional(),
+  stockNote: trimmedText.max(240).optional(),
+});
+
 export const upsertProductImageInputSchema = createProductImageInputSchema.extend({
   id: idSchema.optional(),
 });
@@ -288,6 +301,9 @@ export type ParsedCreateProductInput = z.output<typeof createProductInputSchema>
 export type UpdateProductInput = z.input<typeof updateProductInputSchema>;
 export type UpsertProductVariantInput = z.input<
   typeof upsertProductVariantInputSchema
+>;
+export type UpdateProductVariantInput = z.input<
+  typeof updateProductVariantInputSchema
 >;
 export type UpsertProductImageInput = z.input<
   typeof upsertProductImageInputSchema

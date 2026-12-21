@@ -34,6 +34,7 @@ interface ShopifyProduct {
   title?: string;
   body_html?: string | null;
   vendor?: string | null;
+  product_type?: string | null;
   status?: string | null;
   tags?: string | null;
   images?: Array<{ src?: string }>;
@@ -225,6 +226,7 @@ export class ShopifyStoreConnector implements StoreConnector {
             .split(",")
             .map((t) => t.trim())
             .filter(Boolean),
+          categories: product.product_type?.trim() ? [product.product_type.trim()] : [],
           imageUrl: product.images?.[0]?.src ?? null,
           variants,
         });
@@ -302,6 +304,9 @@ export class ShopifyStoreConnector implements StoreConnector {
         body_html: input.description ?? "",
         status: input.status,
         tags: input.tags.join(", "),
+        ...(input.categories && input.categories.length > 0
+          ? { product_type: input.categories[0] }
+          : {}),
         ...(input.imageUrl ? { images: [{ src: input.imageUrl }] } : {}),
         variants: input.variants.map((v) => ({
           option1: v.title || "Default Title",
@@ -352,6 +357,7 @@ export class ShopifyStoreConnector implements StoreConnector {
     if (input.description !== undefined) patch.body_html = input.description ?? "";
     if (input.status !== undefined) patch.status = input.status;
     if (input.tags !== undefined) patch.tags = input.tags.join(", ");
+    if (input.categories !== undefined) patch.product_type = input.categories[0] ?? "";
     if (input.variants && input.variants.length > 0) {
       patch.variants = input.variants.map((v) => ({
         id: Number(v.externalVariantId) || v.externalVariantId,

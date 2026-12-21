@@ -1,5 +1,6 @@
 "use client";
 
+import type { Category } from "@pakcommerce/shared";
 import { AlertTriangle, RefreshCw, Search, Store, X } from "lucide-react";
 import { siShopify, siWoo } from "simple-icons";
 import { SimpleIcon } from "@/components/simple-icon";
@@ -24,6 +25,9 @@ interface ProductFiltersProps {
   onStockChange: (stock: string) => void;
   sourceFilter: ProductSourceFilter;
   onSourceChange: (source: ProductSourceFilter) => void;
+  categories: Category[];
+  categoryFilter: string;
+  onCategoryChange: (categoryId: string) => void;
   sortBy: string;
   onSortChange: (sort: string) => void;
   onRefresh: () => void;
@@ -40,6 +44,9 @@ export function ProductFilters({
   onStockChange,
   sourceFilter,
   onSourceChange,
+  categories,
+  categoryFilter,
+  onCategoryChange,
   sortBy,
   onSortChange,
   onRefresh,
@@ -219,8 +226,33 @@ export function ProductFilters({
           })}
         </div>
 
-        {/* Sort and Refresh */}
-        <div className="flex items-center gap-2">
+        {/* Category, Sort and Refresh */}
+        <div className="flex flex-wrap items-center gap-2">
+          {categories.length > 0 ? (
+            <Select value={categoryFilter} onValueChange={onCategoryChange}>
+              <SelectTrigger className="w-[165px] text-xs" size="sm">
+                <SelectValue placeholder="All categories" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All categories</SelectItem>
+                {categories
+                  .filter((c) => !c.parentId)
+                  .flatMap((parent) => [
+                    <SelectItem key={parent.id} value={parent.id}>
+                      {parent.name}
+                    </SelectItem>,
+                    ...categories
+                      .filter((child) => child.parentId === parent.id)
+                      .map((child) => (
+                        <SelectItem key={child.id} value={child.id} className="pl-6 text-muted-foreground">
+                          ↳ {child.name}
+                        </SelectItem>
+                      )),
+                  ])}
+              </SelectContent>
+            </Select>
+          ) : null}
+
           <Select value={sortBy} onValueChange={onSortChange}>
             <SelectTrigger className="w-[155px] text-xs" size="sm">
               <SelectValue placeholder="Sort" />

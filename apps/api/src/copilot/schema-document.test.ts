@@ -114,6 +114,7 @@ const NOT_EXPOSED_TABLES = new Set([
   "product_external_links",
   "sales_agent_settings",
   "shopify_oauth_states",
+  "store_inbound_offers",
   "store_sync_logs",
   "sync_group_items",
   "sync_group_stores",

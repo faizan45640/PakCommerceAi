@@ -8,6 +8,7 @@ const MOCK_PK_PRODUCTS: NormalizedExternalProduct[] = [
     vendor: "Zari House",
     status: "active",
     tags: ["lawn", "summer", "3-piece", "unstitched"],
+    categories: ["Women", "Lawn"],
     imageUrl: null,
     variants: [
       {
@@ -29,6 +30,7 @@ const MOCK_PK_PRODUCTS: NormalizedExternalProduct[] = [
     vendor: "Desi Thread",
     status: "active",
     tags: ["men", "kurta", "black", "cotton"],
+    categories: ["Men", "Kurtas"],
     imageUrl: null,
     variants: [
       {
@@ -60,6 +62,7 @@ const MOCK_PK_PRODUCTS: NormalizedExternalProduct[] = [
     vendor: "Khyber Craft",
     status: "active",
     tags: ["footwear", "chappal", "leather"],
+    categories: ["Footwear", "Chappals"],
     imageUrl: null,
     variants: [
       {

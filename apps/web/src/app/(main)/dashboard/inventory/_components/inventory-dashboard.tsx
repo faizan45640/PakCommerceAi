@@ -3,16 +3,24 @@
 import * as React from "react";
 import Link from "next/link";
 import { ArrowLeftRight, Plus } from "lucide-react";
+import { toast } from "sonner";
 import type { ProductListItem, StoreSummary } from "@pakcommerce/shared";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { LoadingState } from "@/components/dashboard/loading-state";
 import { PageHeader } from "@/components/dashboard/page-header";
+import { QuickStockDialog } from "@/components/inventory/quick-stock-dialog";
 import { StockConflictsCard } from "@/components/store-sync/stock-conflicts-card";
 import { fetchStockMovements, type StockMovementListResult } from "@/lib/api/inventory";
 import { fetchProducts, fetchCurrentWorkspace } from "@/lib/api/products";
-import { fetchStores } from "@/lib/api/stores";
+import {
+  fetchProductStoreLinks,
+  fetchStores,
+  syncSingleProduct,
+  type ProductStoreLinkInfo,
+} from "@/lib/api/stores";
+import { stockSentMessage } from "@/lib/store-sync/sync-log-copy";
 
 import { InventoryKpiCards } from "./inventory-kpi-cards";
 import { InventoryStockLevels } from "./inventory-stock-levels";
@@ -30,6 +38,7 @@ interface InventoryData {
   lowStockTotal: number;
   movements: StockMovementListResult;
   stores: StoreSummary[];
+  storeLinksByProduct: Record<string, ProductStoreLinkInfo[]>;
 }
 
 export function InventoryDashboard() {
@@ -37,6 +46,8 @@ export function InventoryDashboard() {
   const [isLoading, setIsLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
   const [tick, setTick] = React.useState(0);
+  const [stockTarget, setStockTarget] = React.useState<ProductListItem | null>(null);
+  const [syncingProductId, setSyncingProductId] = React.useState<string | null>(null);
 
   const refresh = React.useCallback(() => setTick((value) => value + 1), []);
 
@@ -55,6 +66,7 @@ export function InventoryDashboard() {
           lowStockList,
           movements,
           stores,
+          storeLinksByProduct,
         ] = await Promise.all([
           fetchProducts({ workspaceId: workspace.id, statuses: ["active", "draft"], sort: "updated_desc", limit: 50 }),
           fetchProducts({ workspaceId: workspace.id, statuses: ["active", "draft"], inventoryStates: ["low_stock"], limit: 1 }),
@@ -62,6 +74,7 @@ export function InventoryDashboard() {
           fetchProducts({ workspaceId: workspace.id, statuses: ["active", "draft"], inventoryStates: ["low_stock", "out_of_stock"], sort: "stock_asc", limit: 5 }),
           fetchStockMovements({ workspaceId: workspace.id, limit: 50 }),
           fetchStores(workspace.id),
+          fetchProductStoreLinks(workspace.id).catch(() => ({})),
         ]);
         if (!ignore) {
           setData({
@@ -74,6 +87,7 @@ export function InventoryDashboard() {
             lowStockTotal: lowStockList.meta.total,
             movements,
             stores,
+            storeLinksByProduct,
           });
         }
       } catch (err: unknown) {
@@ -90,6 +104,21 @@ export function InventoryDashboard() {
   }, [tick]);
 
   const connectedStores = data?.stores.filter((store) => store.status === "connected").length ?? 0;
+
+  async function handleSyncProduct(product: ProductListItem) {
+    if (!data || syncingProductId) return;
+    setSyncingProductId(product.id);
+    try {
+      const result = await syncSingleProduct(data.workspaceId, product.id);
+      const { text, tone } = stockSentMessage(result);
+      toast[tone](`${product.title}: ${text}`);
+      refresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Couldn't send stock to your stores.");
+    } finally {
+      setSyncingProductId(null);
+    }
+  }
 
   return (
     <div className="flex flex-col gap-4">
@@ -140,12 +169,30 @@ export function InventoryDashboard() {
 
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
             <div className="xl:col-span-7">
-              <InventoryStockLevels items={data.products} total={data.totalProducts} />
+              <InventoryStockLevels
+                items={data.products}
+                total={data.totalProducts}
+                storeLinksByProduct={data.storeLinksByProduct}
+                syncingProductId={syncingProductId}
+                onAdjustStock={(product) => setStockTarget(product)}
+                onSyncProduct={(product) => void handleSyncProduct(product)}
+              />
             </div>
             <div className="xl:col-span-5">
               <SyncStatus stores={data.stores} />
             </div>
           </div>
+
+          <QuickStockDialog
+            workspaceId={data.workspaceId}
+            productId={stockTarget?.id ?? null}
+            productTitle={stockTarget?.title}
+            hasLinkedStores={
+              stockTarget ? (data.storeLinksByProduct[stockTarget.id]?.length ?? 0) > 0 : false
+            }
+            onClose={() => setStockTarget(null)}
+            onSaved={refresh}
+          />
 
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
             <div className="xl:col-span-6">

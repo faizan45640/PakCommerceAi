@@ -7,6 +7,7 @@ import type {
   Product,
   ProductListItem,
   UpdateProductInput,
+  UpdateProductVariantInput,
   Workspace,
 } from "@pakcommerce/shared";
 
@@ -22,6 +23,7 @@ export interface ProductListParams {
   query?: string;
   statuses?: string[];
   inventoryStates?: string[];
+  categoryIds?: string[];
   sort?: string;
   limit?: number;
   cursor?: string;
@@ -51,6 +53,10 @@ export async function fetchProducts(params: ProductListParams): Promise<ProductL
 
   if (params.inventoryStates && params.inventoryStates.length > 0) {
     searchParams.set("inventoryStates", params.inventoryStates.join(","));
+  }
+
+  if (params.categoryIds && params.categoryIds.length > 0) {
+    searchParams.set("categoryIds", params.categoryIds.join(","));
   }
 
   if (params.sort) {
@@ -94,6 +100,21 @@ export async function updateProductApi(id: string, input: UpdateProductInput): P
     method: "PATCH",
     body: JSON.stringify(input),
   });
+  return response.data;
+}
+
+export async function updateProductVariantApi(
+  productId: string,
+  variantId: string,
+  input: UpdateProductVariantInput,
+): Promise<Product> {
+  const response = await apiFetch<ApiDataResponse<Product>>(
+    `/api/v1/products/${encodeURIComponent(productId)}/variants/${encodeURIComponent(variantId)}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    },
+  );
   return response.data;
 }
 

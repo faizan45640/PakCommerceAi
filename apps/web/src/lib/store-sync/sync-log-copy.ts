@@ -68,9 +68,17 @@ export function importToast(storeName: string, log: Parameters<typeof importResu
   return `${storeName}: ${importResultSentence(log)}`;
 }
 
+export interface StockSendSkipReasons {
+  notListed: number;
+  paused: number;
+  conflict: number;
+  untracked: number;
+}
+
 export interface StockSendResult {
   updated: number;
   failed: number;
+  skipReasons?: StockSendSkipReasons;
   errors: string[];
 }
 
@@ -91,6 +99,44 @@ export function stockSentMessage(
     };
   }
   if (result.updated === 0) {
+    const reasons = result.skipReasons;
+    if (reasons) {
+      if (reasons.untracked > 0 && reasons.paused === 0 && reasons.conflict === 0 && reasons.notListed === 0) {
+        return {
+          text: `Nothing was sent: stock tracking is off for this product. Enable tracking and set a quantity first.`,
+          tone: "warning",
+        };
+      }
+      if (reasons.conflict > 0 && reasons.untracked === 0 && reasons.paused === 0 && reasons.notListed === 0) {
+        return {
+          text: `Nothing was sent: resolve the open stock conflict on ${target ?? "this store"} first.`,
+          tone: "warning",
+        };
+      }
+      if (reasons.paused > 0 && reasons.untracked === 0 && reasons.conflict === 0 && reasons.notListed === 0) {
+        return {
+          text: `Nothing was sent: stock updates are paused on ${target ?? "this store"}.`,
+          tone: "info",
+        };
+      }
+      if (reasons.notListed > 0 && reasons.untracked === 0 && reasons.paused === 0 && reasons.conflict === 0) {
+        return {
+          text: `Nothing was sent: it isn't listed on ${target ?? "a connected store"} yet.`,
+          tone: "info",
+        };
+      }
+      const parts: string[] = [];
+      if (reasons.untracked > 0) parts.push("stock tracking is off");
+      if (reasons.conflict > 0) parts.push("there is an open stock conflict");
+      if (reasons.paused > 0) parts.push("stock updates are paused");
+      if (reasons.notListed > 0) parts.push("not listed on a connected store");
+      if (parts.length > 0) {
+        return {
+          text: `Nothing was sent: ${parts.join(", ")}.`,
+          tone: "warning",
+        };
+      }
+    }
     return {
       text: `Nothing was sent: it isn't listed on ${target ?? "a connected store"}, or stock updates there are paused.`,
       tone: "info",

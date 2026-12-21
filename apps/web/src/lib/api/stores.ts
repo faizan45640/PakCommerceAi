@@ -143,12 +143,23 @@ export interface ProductStoreLinkInfo {
   storeId: string;
   storeName: string;
   provider: "shopify" | "woocommerce" | "mock";
+  syncEnabled: boolean;
+  hasConflict: boolean;
+  lastSyncedAt: string | null;
+}
+
+export interface ProductSyncSkipReasons {
+  notListed: number;
+  paused: number;
+  conflict: number;
+  untracked: number;
 }
 
 export interface ProductSyncResult {
   updated: number;
   skipped: number;
   failed: number;
+  skipReasons?: ProductSyncSkipReasons;
   summary: string;
   errors: string[];
 }
