@@ -9,6 +9,7 @@ export const SHOPIFY_DEFAULT_SCOPES = "read_products,write_products,read_invento
 export const SHOPIFY_REQUIRED_WEBHOOK_TOPICS = [
   "inventory_levels/update",
   "orders/create",
+  "products/create",
   "products/update",
 ] as const;
 

@@ -215,3 +215,22 @@ export const stockConflictSchema = z.object({
   detectedAt: z.string().nullable(),
 });
 export type StockConflict = z.infer<typeof stockConflictSchema>;
+
+/** A store product waiting for the seller to Allow (or Ignore) into PakCommerce. */
+export const storeInboundOfferStatusSchema = z.enum(["pending", "accepted", "dismissed"]);
+export type StoreInboundOfferStatus = z.infer<typeof storeInboundOfferStatusSchema>;
+
+export const storeInboundOfferSchema = z.object({
+  id: z.uuid(),
+  storeId: z.uuid(),
+  storeName: z.string(),
+  workspaceId: z.uuid(),
+  provider: storeProviderSchema,
+  externalProductId: z.string(),
+  title: z.string(),
+  imageUrl: z.string().nullable(),
+  status: storeInboundOfferStatusSchema,
+  offeredAt: z.string(),
+  decidedAt: z.string().nullable(),
+});
+export type StoreInboundOffer = z.infer<typeof storeInboundOfferSchema>;

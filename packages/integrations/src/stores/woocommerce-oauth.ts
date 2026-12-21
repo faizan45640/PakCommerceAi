@@ -4,6 +4,7 @@ import { StoreConnectorError } from "./types.js";
 
 export const WOOCOMMERCE_DEFAULT_SCOPE = "read_write";
 export const WOOCOMMERCE_REQUIRED_WEBHOOK_TOPICS = [
+  "product.created",
   "product.updated",
   "order.created",
 ] as const;
