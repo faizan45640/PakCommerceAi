@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Archive, Edit3, Eye, Layers, Package, RefreshCw, Store } from "lucide-react";
+import { Archive, ArrowUpFromLine, Edit3, Eye, Layers, Package, Store } from "lucide-react";
 import { siShopify, siWoo } from "simple-icons";
 import type { ProductListItem } from "@pakcommerce/shared";
 
@@ -45,7 +45,7 @@ function renderStoreBadges(links: ProductStoreLinkInfo[]) {
           return (
             <span
               key={link.storeId}
-              title={`Synced with Shopify: ${link.storeName}`}
+              title={`Listed on ${link.storeName} (Shopify)`}
               className="inline-flex items-center gap-1 rounded-full border border-emerald-600/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300"
             >
               <SimpleIcon icon={siShopify} className="size-3" />
@@ -57,7 +57,7 @@ function renderStoreBadges(links: ProductStoreLinkInfo[]) {
           return (
             <span
               key={link.storeId}
-              title={`Synced with WooCommerce: ${link.storeName}`}
+              title={`Listed on ${link.storeName} (WooCommerce)`}
               className="inline-flex items-center gap-1 rounded-full border border-violet-600/30 bg-violet-500/10 px-2 py-0.5 text-[11px] font-medium text-violet-700 dark:text-violet-300"
             >
               <SimpleIcon icon={siWoo} className="size-3" />
@@ -266,9 +266,10 @@ export function ProductTable({
                           e.stopPropagation();
                           onSyncProduct(product);
                         }}
-                        title="Sync stock to connected stores"
+                        title="Send stock now to the stores it's listed on"
+                        aria-label={`Send stock for ${product.title} now`}
                       >
-                        <RefreshCw className={cn("size-3.5", syncingProductId === product.id && "animate-spin")} />
+                        <ArrowUpFromLine className={cn("size-3.5", syncingProductId === product.id && "animate-pulse")} />
                       </Button>
                     ) : null}
                     <Button

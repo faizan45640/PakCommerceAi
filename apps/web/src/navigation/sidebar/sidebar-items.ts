@@ -1,4 +1,5 @@
 import {
+  ArrowLeftRight,
   Boxes,
   ClipboardCheck,
   LayoutDashboard,
@@ -66,6 +67,12 @@ export const sidebarItems: NavGroup[] = [
         title: "Inventory",
         url: "/dashboard/inventory",
         icon: Boxes,
+      },
+      {
+        id: "store-sync",
+        title: "Store Sync",
+        url: "/dashboard/store-sync",
+        icon: ArrowLeftRight,
       },
       {
         id: "orders",

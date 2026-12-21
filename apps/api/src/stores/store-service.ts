@@ -355,6 +355,12 @@ async function upsertExternalProduct(
 ): Promise<"created" | "updated" | "skipped"> {
   if (product.variants.length === 0) return "skipped";
   const nowIso = new Date().toISOString();
+  const providerLabel =
+    store.provider === "shopify"
+      ? "Shopify"
+      : store.provider === "woocommerce"
+        ? "WooCommerce"
+        : "Demo Store";
 
   const { data: existingLinks } = await untyped(auth.db)
     .from("product_external_links")
@@ -391,12 +397,6 @@ async function upsertExternalProduct(
       const variantId = link.variant_id;
 
       const nextQty = ext.trackInventory ? Math.max(0, ext.quantityOnHand ?? 0) : null;
-      const providerLabel =
-        store.provider === "shopify"
-          ? "Shopify"
-          : store.provider === "woocommerce"
-            ? "WooCommerce"
-            : "Demo Store";
 
       await untyped(auth.db)
         .from("product_variants")
@@ -501,23 +501,35 @@ async function upsertExternalProduct(
           },
         ]
       : [],
-    variants: product.variants.map((v, index) => ({
-      title: v.title,
-      sku: v.sku,
-      barcode: null,
-      price: { amountMinor: v.priceAmountMinor, currency: "PKR" },
-      compareAtPrice:
-        v.compareAtAmountMinor !== null
-          ? { amountMinor: v.compareAtAmountMinor, currency: "PKR" }
-          : null,
-      costPrice: null,
-      optionValues: [],
-      quantityOnHand: v.trackInventory ? (v.quantityOnHand ?? 0) : null,
-      trackInventory: v.trackInventory,
-      lowStockThreshold: 3,
-      position: index,
-      status: "active",
-    })),
+    variants: product.variants.map((v, index) => {
+      const quantityOnHand = v.trackInventory ? (v.quantityOnHand ?? 0) : null;
+      const lowStockThreshold = 3;
+      return {
+        title: v.title,
+        sku: v.sku,
+        barcode: null,
+        price: { amountMinor: v.priceAmountMinor, currency: "PKR" },
+        compareAtPrice:
+          v.compareAtAmountMinor !== null
+            ? { amountMinor: v.compareAtAmountMinor, currency: "PKR" }
+            : null,
+        optionValues: [],
+        inventory: {
+          trackInventory: v.trackInventory,
+          quantityOnHand,
+          lowStockThreshold,
+          state: !v.trackInventory
+            ? ("untracked" as const)
+            : quantityOnHand === null || quantityOnHand <= 0
+              ? ("out_of_stock" as const)
+              : quantityOnHand <= lowStockThreshold
+                ? ("low_stock" as const)
+                : ("in_stock" as const),
+        },
+        position: index,
+        status: "active" as const,
+      };
+    }),
   });
 
   const links = created.variants

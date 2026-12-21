@@ -1,4 +1,8 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("../../../stores/stock-events.js", () => ({
+  notifyStockChanged: vi.fn(async () => undefined),
+}));
 
 import type { SellerContext } from "../../../middleware/seller-context.js";
 import {
@@ -6,7 +10,23 @@ import {
   updateProductStockTool,
 } from "./update-stock.js";
 
+function trackedVariant(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "var-1",
+    product_id: "prod-1",
+    workspace_id: "ws-1",
+    title: "Medium Blue",
+    track_inventory: true,
+    quantity_on_hand: 10,
+    ...overrides,
+  };
+}
+
 describe("updateProductStockTool", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
   it("validates input schema correctly", () => {
     const valid = updateProductStockInputSchema.safeParse({
       variantId: "123e4567-e89b-12d3-a456-426614174000",
@@ -25,13 +45,6 @@ describe("updateProductStockTool", () => {
   });
 
   it("executes stock adjustment via adjust_stock RPC", async () => {
-    const variantMock = {
-      id: "var-1",
-      product_id: "prod-1",
-      workspace_id: "ws-1",
-      title: "Medium Blue",
-    };
-
     const updatedVariantMock = {
       quantity_on_hand: 50,
       inventory_state: "in_stock",
@@ -39,7 +52,7 @@ describe("updateProductStockTool", () => {
 
     const singleMock = vi
       .fn()
-      .mockResolvedValueOnce({ data: variantMock, error: null })
+      .mockResolvedValueOnce({ data: trackedVariant(), error: null })
       .mockResolvedValueOnce({ data: updatedVariantMock, error: null });
 
     const eqMock = vi.fn().mockReturnValue({ single: singleMock });
@@ -80,6 +93,58 @@ describe("updateProductStockTool", () => {
     });
   });
 
+  it("enables tracking and seeds null qty before adjust_stock", async () => {
+    const updatedVariantMock = {
+      quantity_on_hand: 50,
+      inventory_state: "in_stock",
+    };
+
+    const updateEq = vi.fn().mockResolvedValue({ data: null, error: null });
+    const updateMock = vi.fn().mockReturnValue({
+      eq: vi.fn().mockReturnValue({ eq: updateEq }),
+    });
+
+    const singleMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        data: trackedVariant({ title: "Kite Blue", quantity_on_hand: null }),
+        error: null,
+      })
+      .mockResolvedValueOnce({ data: updatedVariantMock, error: null });
+    const selectEq = vi.fn().mockReturnValue({ single: singleMock });
+    const selectMock = vi.fn().mockReturnValue({ eq: selectEq });
+
+    const fromMock = vi.fn().mockReturnValue({ select: selectMock, update: updateMock });
+    const rpcMock = vi.fn().mockResolvedValue({ data: "movement-456", error: null });
+
+    const authMock = {
+      sellerId: "seller-123",
+      db: { from: fromMock, rpc: rpcMock },
+    } as unknown as SellerContext;
+
+    const tool = updateProductStockTool(authMock);
+    const result = await tool.execute({
+      variantId: "var-1",
+      productTitle: "kite blue",
+      newQuantity: 50,
+      reason: "Set starting count",
+    });
+
+    expect(updateMock).toHaveBeenCalledWith({
+      track_inventory: true,
+      quantity_on_hand: 0,
+    });
+    expect(rpcMock).toHaveBeenCalledWith("adjust_stock", {
+      p_workspace_id: "ws-1",
+      p_variant_id: "var-1",
+      p_target_quantity: 50,
+      p_reason: "manual_adjustment",
+      p_note: "Set starting count",
+    });
+    expect(result.status).toBe("success");
+    expect(result).toMatchObject({ quantityOnHand: 50, inventoryState: "in_stock" });
+  });
+
   it("handles missing variant gracefully", async () => {
     const singleMock = vi.fn().mockResolvedValue({
       data: null,
@@ -113,14 +178,10 @@ describe("updateProductStockTool", () => {
   });
 
   it("handles RPC errors gracefully", async () => {
-    const variantMock = {
-      id: "var-1",
-      product_id: "prod-1",
-      workspace_id: "ws-1",
-      title: "Medium Blue",
-    };
-
-    const singleMock = vi.fn().mockResolvedValue({ data: variantMock, error: null });
+    const singleMock = vi.fn().mockResolvedValue({
+      data: trackedVariant({ quantity_on_hand: 5 }),
+      error: null,
+    });
     const eqMock = vi.fn().mockReturnValue({ single: singleMock });
     const selectMock = vi.fn().mockReturnValue({ eq: eqMock });
     const fromMock = vi.fn().mockReturnValue({ select: selectMock });

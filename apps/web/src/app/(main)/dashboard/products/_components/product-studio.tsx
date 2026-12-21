@@ -922,7 +922,7 @@ export function ProductStudio({
 
                   <div className="rounded-lg bg-emerald-500/10 border border-emerald-500/20 p-2.5 text-[11px] text-emerald-800 dark:text-emerald-300 flex items-center gap-2">
                     <Share2 className="size-3.5 shrink-0" />
-                    <span>Syncs with Online Store & WhatsApp Catalog</span>
+                    <span>Once it&apos;s listed on a store, its stock updates there by itself.</span>
                   </div>
                 </CardContent>
               </Card>

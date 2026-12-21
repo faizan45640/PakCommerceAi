@@ -719,6 +719,32 @@ calling it is only needed by a scheduler.
 | **Callers** | Rafiq's tools and the sales agent don't create requests yet; they call `createApprovalRequest` once wired. |
 | **Background expiry** | No scheduled job; expiry happens on read and decision, or through `POST /expire`. |
 | **Duplicates** | Two pending requests for the same record are allowed. |
+## Store sync: stock conflicts
+
+A conflict is a product option whose stock changed in PakCommerce **and** in a connected store, so the
+two counts disagree. The link gets `conflict_external_qty` (the store's count), and automatic stock
+pushes to that store pause for that option until the seller resolves it. Auth required; reads and
+writes run as the seller, so RLS applies.
+
+### `GET /api/v1/stores/conflicts?workspaceId=&productId=`
+
+Every open conflict in the workspace, newest first. `productId` (optional) limits it to one product.
+Returns `StockConflict[]` (`stockConflictSchema` in `@pakcommerce/shared`): `linkId, storeId,
+storeName, provider, productId, productTitle, variantId, variantTitle (null for a single default
+option), sku, pakcommerceQuantity (null when stock is not tracked), storeQuantity, detectedAt`.
+Unlike `GET /stores/products/:id/channels`, which shows at most one conflict per store, this lists
+every conflicting option.
+
+### `POST /api/v1/stores/conflicts/:linkId/resolve?workspaceId=`
+
+Body `{ "resolution": "keep_central" | "keep_store" }`.
+
+| Resolution | Effect |
+|---|---|
+| `keep_central` | Sends PakCommerce's count to that one store. Nothing else changes. |
+| `keep_store` | Sets PakCommerce's count to the store's (a `correction` stock movement), then sends it to the product's **other** linked stores. Refused with `409` when that is below the quantity reserved for open orders. |
+
+Either way the conflict is cleared and automatic pushes resume.
 
 ---
 
