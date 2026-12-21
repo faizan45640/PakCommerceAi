@@ -1,7 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, ChevronUp, Package, Plus, RefreshCw } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { AlertCircle, Package, Plus, RefreshCw } from "lucide-react";
 import type { Category, ProductListItem, Workspace } from "@pakcommerce/shared";
 import { toast } from "sonner";
 
@@ -25,10 +27,10 @@ import { stockSentMessage } from "@/lib/store-sync/sync-log-copy";
 import { ProductArchiveDialog } from "./_components/product-archive-dialog";
 import { ProductFilters, type ProductSourceFilter } from "./_components/product-filters";
 import { ProductKpiCards } from "./_components/product-kpi-cards";
-import { ProductStudio } from "./_components/product-studio";
 import { ProductTable } from "./_components/product-table";
 
 export default function ProductsPage() {
+  const router = useRouter();
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [products, setProducts] = useState<ProductListItem[]>([]);
   const [totalCount, setTotalCount] = useState(0);
@@ -50,11 +52,6 @@ export default function ProductsPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isProductsLoading, setIsProductsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-
-  // Product Studio (In-Page Collapsible Section)
-  const [isStudioOpen, setIsStudioOpen] = useState(false);
-  const [productToEdit, setProductToEdit] = useState<ProductListItem | null>(null);
-  const studioRef = useRef<HTMLDivElement | null>(null);
 
   // Archive & Quick Stock Dialog State
   const [productToArchive, setProductToArchive] = useState<ProductListItem | null>(null);
@@ -177,27 +174,8 @@ export default function ProductsPage() {
     }
   };
 
-  const scrollToStudio = () => {
-    setTimeout(() => {
-      studioRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-    }, 100);
-  };
-
-  const handleOpenAddStudio = () => {
-    setProductToEdit(null);
-    setIsStudioOpen(true);
-    scrollToStudio();
-  };
-
-  const handleOpenEditStudio = (product: ProductListItem) => {
-    setProductToEdit(product);
-    setIsStudioOpen(true);
-    scrollToStudio();
-  };
-
-  const handleCloseStudio = () => {
-    setIsStudioOpen(false);
-    setProductToEdit(null);
+  const handleOpenEditPage = (product: ProductListItem) => {
+    router.push(`/dashboard/products/${product.id}/edit`);
   };
 
   // Full Initial Page Loading State
@@ -243,45 +221,17 @@ export default function ProductsPage() {
         title="Products"
         description="Your main catalog. Stock you set here goes to your connected stores automatically."
         actions={
-          <div className="flex items-center gap-2">
-            {isStudioOpen ? (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={handleCloseStudio}
-                className="text-xs"
-              >
-                <ChevronUp className="size-3.5 mr-1" />
-                Close Studio
-              </Button>
-            ) : null}
-
-            <Button onClick={handleOpenAddStudio} className="shadow-xs">
+          <Button asChild className="shadow-xs">
+            <Link href="/dashboard/products/new">
               <Plus className="size-4 mr-1.5" />
               Add Product
-            </Button>
-          </div>
+            </Link>
+          </Button>
         }
       />
 
       {/* KPI Overview */}
       <ProductKpiCards items={products} total={totalCount} />
-
-      {/* In-Page Collapsible Product Studio (Shopify / Polaris 2-Column Experience) */}
-      <div ref={studioRef}>
-        {workspace && isStudioOpen ? (
-          <ProductStudio
-            key={productToEdit ? `edit-${productToEdit.id}` : "create-studio"}
-            open={isStudioOpen}
-            onClose={handleCloseStudio}
-            workspaceId={workspace.id}
-            productToEdit={productToEdit}
-            onSuccess={() => {
-              handleRefresh();
-            }}
-          />
-        ) : null}
-      </div>
 
       {/* Search and Polaris Segmented Filter Toolbar */}
       <ProductFilters
@@ -341,9 +291,11 @@ export default function ProductsPage() {
                 Reset Filters
               </Button>
             ) : (
-              <Button size="sm" onClick={handleOpenAddStudio}>
-                <Plus className="size-4 mr-1.5" />
-                Add Your First Product
+              <Button asChild size="sm">
+                <Link href="/dashboard/products/new">
+                  <Plus className="size-4 mr-1.5" />
+                  Add Your First Product
+                </Link>
               </Button>
             )
           }
@@ -356,7 +308,7 @@ export default function ProductsPage() {
           syncingProductId={syncingProductId}
           onSyncProduct={(p) => void handleSyncProduct(p)}
           onAdjustStock={(p) => setProductForStock(p)}
-          onEdit={handleOpenEditStudio}
+          onEdit={handleOpenEditPage}
           onArchive={(p) => setProductToArchive(p)}
         />
       )}
