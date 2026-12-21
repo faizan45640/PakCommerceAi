@@ -86,6 +86,15 @@ export function ChannelSyncCard({ workspaceId, productId, onStockChanged }: Chan
     setBusyStoreId(channel.storeId);
     try {
       const result = await syncSingleProduct(workspaceId, productId, [channel.storeId]);
+      if (
+        result.updated === 0 &&
+        result.failed === 0 &&
+        result.skipReasons &&
+        result.skipReasons.notListed > 0
+      ) {
+        setPublishTarget(channel);
+        return;
+      }
       const { text, tone } = stockSentMessage(result, channel.storeName);
       toast[tone](text);
       await load();
@@ -221,11 +230,18 @@ export function ChannelSyncCard({ workspaceId, productId, onStockChanged }: Chan
                   <div className="flex justify-end">
                     <Button
                       size="sm"
-                      className="h-7 gap-1 text-xs"
+                      className={cn(
+                        "h-8 gap-1.5 text-xs font-medium text-white shadow-2xs",
+                        channel.provider === "shopify"
+                          ? "bg-emerald-600 hover:bg-emerald-700"
+                          : channel.provider === "woocommerce"
+                            ? "bg-violet-600 hover:bg-violet-700"
+                            : "bg-sky-600 hover:bg-sky-700",
+                      )}
                       disabled={busy}
                       onClick={() => setPublishTarget(channel)}
                     >
-                      <Upload className="size-3" />
+                      <ProviderIcon provider={channel.provider} className="size-3.5 text-white" />
                       List on {PROVIDER_LABELS[channel.provider]}
                     </Button>
                   </div>
