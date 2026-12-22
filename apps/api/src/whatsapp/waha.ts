@@ -129,21 +129,19 @@ const ONE_HOUR_MS = 60 * 60 * 1000;
  * the API can actually download the bytes from the reachable WAHA endpoint.
  */
 export function normalizeWahaMediaUrl(rawUrl: string, baseUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return rawUrl;
   try {
-    const parsed = new URL(rawUrl);
     const base = new URL(baseUrl);
+    const parsed = new URL(trimmed, base);
     const host = parsed.hostname.toLowerCase();
     const isLocalHost = host === "localhost" || host === "127.0.0.1" || host === "0.0.0.0";
     if (isLocalHost || (parsed.protocol === "http:" && host === base.hostname.toLowerCase())) {
       return `${base.origin}${parsed.pathname}${parsed.search}`;
     }
-    if (parsed.protocol === "http:" && base.protocol === "https:") {
-      parsed.protocol = "https:";
-      return parsed.toString();
-    }
     return parsed.toString();
   } catch {
-    return rawUrl;
+    return trimmed;
   }
 }
 

@@ -125,6 +125,27 @@ describe("WahaProvider", () => {
         contentType: "audio/ogg; codecs=opus",
       },
     ]);
+
+    const relative = await provider.parseInbound({
+      event: "message",
+      payload: {
+        id: "false_923454655247@c.us_VM2",
+        from: "923454655247@c.us",
+        fromMe: false,
+        body: null,
+        hasMedia: true,
+        media: {
+          url: "/api/files/default/voice2.oga",
+          mimetype: "audio/ogg; codecs=opus",
+        },
+      },
+    });
+    expect(relative.messages[0]?.media).toEqual([
+      {
+        url: `${new URL(CONFIG.baseUrl).origin}/api/files/default/voice2.oga`,
+        contentType: "audio/ogg; codecs=opus",
+      },
+    ]);
   });
 
   it("maps message.ack events to DeliveryStatus", async () => {
