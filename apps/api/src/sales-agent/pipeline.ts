@@ -200,11 +200,14 @@ async function runTurn(db: AppSupabaseClient, input: AgentTurnInput, deps: Pipel
     fetchImpl: deps.fetchImpl,
   });
   if (mediaChanged) {
-    await db
+    const { error: mediaUpdateErr } = await db
       .from("messages")
       .update({ media: enrichedMedia as import("@pakcommerce/integrations/supabase").Json })
       .eq("id", input.messageId)
       .eq("conversation_id", input.conversationId);
+    if (mediaUpdateErr) {
+      console.warn("[voice-transcription] Could not persist transcript:", mediaUpdateErr.message);
+    }
   }
 
   const response = await callAgent(

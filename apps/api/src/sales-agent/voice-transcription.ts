@@ -168,13 +168,22 @@ export async function downloadAudioMedia(
   return null;
 }
 
-/** Extracts transcript text from Gemini Interactions API response shapes. */
+/** Extracts transcript text from Gemini Interactions / GenerateContent / Transcribe response shapes. */
 export function extractTranscriptText(payload: unknown): string | null {
   if (!payload || typeof payload !== "object") return null;
   const obj = payload as Record<string, unknown>;
 
   if (typeof obj.output_text === "string" && obj.output_text.trim()) {
     return obj.output_text.trim();
+  }
+  if (typeof obj.transcript === "string" && obj.transcript.trim()) {
+    return obj.transcript.trim();
+  }
+  if (Array.isArray(obj.segments)) {
+    const segs = obj.segments
+      .map((s) => (s && typeof s === "object" && typeof (s as { text?: unknown }).text === "string" ? (s as { text: string }).text.trim() : ""))
+      .filter(Boolean);
+    if (segs.length > 0) return segs.join(" ").trim();
   }
 
   const outputs = obj.outputs;
@@ -194,6 +203,22 @@ export function extractTranscriptText(payload: unknown): string | null {
             (block as { text: string }).text.trim()
           ) {
             parts.push((block as { text: string }).text.trim());
+          }
+        }
+      }
+    }
+    if (parts.length > 0) return parts.join("\n").trim();
+  }
+
+  const candidates = obj.candidates;
+  if (Array.isArray(candidates)) {
+    const parts: string[] = [];
+    for (const cand of candidates) {
+      const content = cand && typeof cand === "object" ? (cand as { content?: { parts?: unknown[] } }).content : undefined;
+      if (Array.isArray(content?.parts)) {
+        for (const p of content.parts) {
+          if (p && typeof p === "object" && typeof (p as { text?: unknown }).text === "string" && (p as { text: string }).text.trim()) {
+            parts.push((p as { text: string }).text.trim());
           }
         }
       }
@@ -279,6 +304,8 @@ export async function transcribeAudioWithGemini(
     const data = await response.json().catch(() => null);
     const text = extractTranscriptText(data);
     if (text) return text;
+    const keys = data && typeof data === "object" ? Object.keys(data as Record<string, unknown>).join(",") : typeof data;
+    console.warn(`[voice-transcription] Gemini (${model}) returned no transcript (keys: ${keys})`);
   }
 
   return null;
