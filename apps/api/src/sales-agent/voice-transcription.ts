@@ -8,6 +8,7 @@
  */
 
 export const DEFAULT_GEMINI_TRANSCRIBE_MODEL = "gemini-3.8-flash";
+const FALLBACK_GEMINI_TRANSCRIBE_MODEL = "gemini-transcribe-1";
 const GEMINI_INTERACTIONS_URL = "https://generativelanguage.googleapis.com/v1beta/interactions";
 const TRANSCRIBE_PROMPT =
   "Transcribe this WhatsApp customer voice note accurately word-for-word. It may be in Urdu, Roman Urdu, English, or a mix of these languages. Return only the transcription text with no extra commentary or labels.";
@@ -203,7 +204,7 @@ export function extractTranscriptText(payload: unknown): string | null {
   return null;
 }
 
-/** Calls `gemini-3.8-flash` (or `GEMINI_TRANSCRIBE_MODEL`) on the Interactions API with inline base64 audio. */
+/** Calls `gemini-3.8-flash` (or `GEMINI_TRANSCRIBE_MODEL`) with retry & `gemini-transcribe-1` fallback on 429/5xx. */
 export async function transcribeAudioWithGemini(
   audioBytes: Uint8Array,
   mimeType: string,
@@ -216,49 +217,71 @@ export async function transcribeAudioWithGemini(
     return null;
   }
 
-  const model = env.GEMINI_TRANSCRIBE_MODEL?.trim() || DEFAULT_GEMINI_TRANSCRIBE_MODEL;
+  const primaryModel = env.GEMINI_TRANSCRIBE_MODEL?.trim() || DEFAULT_GEMINI_TRANSCRIBE_MODEL;
+  const modelsToTry =
+    primaryModel === FALLBACK_GEMINI_TRANSCRIBE_MODEL
+      ? [primaryModel]
+      : [primaryModel, FALLBACK_GEMINI_TRANSCRIBE_MODEL];
   const fetchImpl = options.fetchImpl ?? fetch;
   const base64Data = Buffer.from(audioBytes).toString("base64");
+  const normalizedMime = normalizeAudioMimeType(mimeType);
 
-  let response: Response;
-  try {
-    response = await fetchImpl(GEMINI_INTERACTIONS_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": apiKey,
-      },
-      body: JSON.stringify({
-        model,
-        input: [
-          {
-            type: "text",
-            text: TRANSCRIBE_PROMPT,
-          },
-          {
-            type: "audio",
-            mime_type: normalizeAudioMimeType(mimeType),
-            data: base64Data,
-          },
-        ],
-      }),
-      signal: AbortSignal.timeout(TRANSCRIBE_TIMEOUT_MS),
-    });
-  } catch (error) {
-    console.warn(
-      "[voice-transcription] Gemini Transcribe request failed:",
-      error instanceof Error ? error.name : "error",
-    );
-    return null;
+  for (let i = 0; i < modelsToTry.length; i += 1) {
+    const model = modelsToTry[i]!;
+    const input =
+      model === FALLBACK_GEMINI_TRANSCRIBE_MODEL
+        ? [
+            {
+              type: "audio",
+              mime_type: normalizedMime,
+              data: base64Data,
+            },
+          ]
+        : [
+            {
+              type: "text",
+              text: TRANSCRIBE_PROMPT,
+            },
+            {
+              type: "audio",
+              mime_type: normalizedMime,
+              data: base64Data,
+            },
+          ];
+
+    let response: Response;
+    try {
+      response = await fetchImpl(GEMINI_INTERACTIONS_URL, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": apiKey,
+        },
+        body: JSON.stringify({ model, input }),
+        signal: AbortSignal.timeout(TRANSCRIBE_TIMEOUT_MS),
+      });
+    } catch (error) {
+      console.warn(
+        `[voice-transcription] Gemini (${model}) request failed:`,
+        error instanceof Error ? error.name : "error",
+      );
+      continue;
+    }
+
+    if (!response.ok) {
+      console.warn(`[voice-transcription] Gemini (${model}) HTTP ${response.status}`);
+      if ((response.status === 429 || response.status >= 500) && i + 1 < modelsToTry.length) {
+        continue;
+      }
+      return null;
+    }
+
+    const data = await response.json().catch(() => null);
+    const text = extractTranscriptText(data);
+    if (text) return text;
   }
 
-  if (!response.ok) {
-    console.warn(`[voice-transcription] Gemini Transcribe HTTP ${response.status}`);
-    return null;
-  }
-
-  const data = await response.json().catch(() => null);
-  return extractTranscriptText(data);
+  return null;
 }
 
 /**

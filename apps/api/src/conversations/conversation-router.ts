@@ -22,6 +22,7 @@ import {
 import { getAiActivity } from "./ai-activity.js";
 import { decideOrderApproval } from "./order-approval.js";
 import { resetConversationCustomer } from "./reset-customer.js";
+import { downloadAudioMedia } from "../sales-agent/voice-transcription.js";
 import { createApiSupabaseAdminClient } from "../lib/supabase.js";
 import { getActiveWhatsApp } from "../whatsapp/factory.js";
 import { isMockInboundEnabled, ingestMockInbound, mockInboundBodySchema } from "./mock-inbound.js";
@@ -114,6 +115,61 @@ conversationRouter.get("/:id", async (request, response, next) => {
     const { workspaceId } = parseOrThrow(workspaceQuerySchema, request.query, "conversation query");
 
     response.json({ data: await getConversation(auth, workspaceId, id) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/**
+ * Authenticated media proxy so the HTTPS web dashboard can play HTTP-only or
+ * auth-protected WhatsApp voice notes (WAHA `X-Api-Key`, Meta `Bearer`, Twilio
+ * `Basic`) without exposing provider credentials or hitting mixed-content blocks.
+ */
+conversationRouter.get("/:id/messages/:messageId/media/:index", async (request, response, next) => {
+  try {
+    const auth = sellerContext(request);
+    const id = parseOrThrow(idSchema, request.params.id, "conversation id");
+    const messageId = parseOrThrow(idSchema, request.params.messageId, "message id");
+    const index = Number(request.params.index);
+    if (!Number.isInteger(index) || index < 0 || index > 20) {
+      throw new NotFoundError("Media attachment not found.");
+    }
+    const { workspaceId } = parseOrThrow(workspaceQuerySchema, request.query, "conversation query");
+
+    await getConversation(auth, workspaceId, id);
+
+    const admin = createApiSupabaseAdminClient();
+    const { data: msg, error } = await admin
+      .from("messages")
+      .select("media")
+      .eq("id", messageId)
+      .eq("conversation_id", id)
+      .eq("workspace_id", workspaceId)
+      .maybeSingle();
+    if (error || !msg || !Array.isArray(msg.media)) {
+      throw new NotFoundError("Media attachment not found.");
+    }
+    const entry = msg.media[index] as { url?: unknown; contentType?: unknown } | undefined;
+    const rawUrl = typeof entry?.url === "string" ? entry.url : "";
+    if (!rawUrl) {
+      throw new NotFoundError("Media attachment not found.");
+    }
+
+    const downloaded = await downloadAudioMedia(rawUrl);
+    if (!downloaded) {
+      response.status(502).json({ error: { code: "media_unavailable", message: "Could not load voice note." } });
+      return;
+    }
+
+    const contentType =
+      typeof entry?.contentType === "string" && entry.contentType.trim()
+        ? entry.contentType.split(";")[0]!.trim()
+        : downloaded.mimeType;
+
+    response.setHeader("Content-Type", contentType || "audio/ogg");
+    response.setHeader("Cache-Control", "private, max-age=3600");
+    response.setHeader("Accept-Ranges", "bytes");
+    response.send(Buffer.from(downloaded.bytes));
   } catch (error) {
     next(error);
   }

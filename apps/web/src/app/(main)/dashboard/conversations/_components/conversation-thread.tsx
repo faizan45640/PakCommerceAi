@@ -527,7 +527,7 @@ export function ConversationThread({
                 {day.label}
               </div>
               {day.messages.map((message) => (
-                <MessageBubble key={message.id} message={message} />
+                <MessageBubble key={message.id} message={message} workspaceId={workspaceId} />
               ))}
             </section>
           ))
@@ -625,7 +625,7 @@ function MessageStatusTicks({ status }: { status: Message["status"] }) {
   return <Check className="size-3.5 text-zinc-500 dark:text-zinc-300" aria-label={MESSAGE_STATUS_LABELS[status]} />;
 }
 
-function MessageBubble({ message }: { message: Message }) {
+function MessageBubble({ message, workspaceId }: { message: Message; workspaceId?: string | null }) {
   const side = bubbleSide(message.sender);
 
   if (side === "center") {
@@ -668,6 +668,10 @@ function MessageBubble({ message }: { message: Message }) {
                 contentType={media.contentType}
                 transcript={media.transcript}
                 inverted={side === "right" && !isAi}
+                workspaceId={workspaceId}
+                conversationId={message.conversationId}
+                messageId={message.id}
+                mediaIndex={index}
               />
             );
           }
