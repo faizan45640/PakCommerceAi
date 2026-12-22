@@ -95,7 +95,7 @@ export async function saveSalesAgentSettings(
     shipping_fee_minor: input.shippingFee.amountMinor,
   };
 
-  // Sellers may only update ai_enabled/policy_text (column grants), so this is
+  // Sellers have column-level UPDATE grants (not table-wide), so this is
   // update-then-insert rather than an upsert that would rewrite the owner columns.
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const updated = await auth.db

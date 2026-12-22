@@ -302,7 +302,7 @@ export const salesAgentSettingsInputSchema = z.object({
   workspaceId: z.uuid(),
   aiEnabled: z.boolean(),
   policyText: z.string().max(MAX_POLICY_TEXT_LENGTH).default(""),
-  autoConfirmOrders: z.boolean().default(true),
+  autoConfirmOrders: z.boolean().default(false),
   shippingFee: moneySchema.default({ amountMinor: 0, currency: "PKR" }),
 });
 

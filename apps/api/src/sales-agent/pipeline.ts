@@ -278,6 +278,21 @@ function cleanReply(reply: string | null): string | null {
  * that reply. Later buyer messages are left out; their own turn answers them.
  * No phones, only role and text.
  */
+function formatHistoryContent(body: string | null, media: unknown): string {
+  let text = (body ?? "").trim();
+  if (Array.isArray(media)) {
+    for (const item of media) {
+      if (item && typeof item === "object") {
+        const transcript = (item as { transcript?: unknown }).transcript;
+        if (typeof transcript === "string" && transcript.trim() !== "") {
+          text = text ? `${text}\n${transcript.trim()}` : transcript.trim();
+        }
+      }
+    }
+  }
+  return text;
+}
+
 async function loadHistory(
   db: AppSupabaseClient,
   conversationId: string,
@@ -286,7 +301,7 @@ async function loadHistory(
 ): Promise<Array<{ role: "user" | "assistant"; content: string }>> {
   const { data, error } = await db
     .from("messages")
-    .select("direction, body, status")
+    .select("direction, body, media, status")
     .eq("conversation_id", conversationId)
     .neq("id", triggerId)
     .or(`created_at.lt."${triggerAt}",direction.eq.outbound`)
@@ -296,12 +311,13 @@ async function loadHistory(
   if (error) throw new Error(error.message, { cause: error });
 
   return (data ?? [])
-    .filter((row) => row.status !== "failed" && (row.body ?? "").trim() !== "")
-    .reverse()
+    .filter((row) => row.status !== "failed")
     .map((row) => ({
       role: row.direction === "inbound" ? ("user" as const) : ("assistant" as const),
-      content: row.body ?? "",
-    }));
+      content: formatHistoryContent(row.body, row.media),
+    }))
+    .filter((turn) => turn.content !== "")
+    .reverse();
 }
 
 function sleep(ms: number): Promise<void> {

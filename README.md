@@ -15,9 +15,9 @@ This repository is **early-stage**. The target system describes the **complete o
 | | |
 |---|---|
 | **Proposal** | The 20-week target. Aspirational. |
-| **This codebase** | Catalogue, orders, Customer 360, the seller copilot (Rafiq), and the WhatsApp Sales Agent (inbox, takeover, AI replies via Meta / Twilio / WAHA / simulator, AI orders with double confirmation) are in. Store sync, RAG, voice notes, and the COD model are not. |
-| **Built so far** | Supabase Auth, 18-table workspace/catalogue/inventory/order/customer/conversation/agent schema, product & category CRUD, inventory adjustments, draft/manual orders, confirm-with-stock deduction, a streaming Business Copilot with guarded writes, Customer 360, the WhatsApp inbox (Meta / Twilio / WAHA / simulator), the Python LangGraph sales agent (`apps/ml`) with a shared tool registry and audit log, AI-placed orders with double confirmation + seller approval, and a public `/privacy` page. |
-| **Not started** | Store connectors, sync engine, RAG (`pgvector`), voice-note STT, ML/COD risk model, real courier scoring, ship/return flows, `apps/ml` deployment. |
+| **This codebase** | Catalogue, orders, Customer 360, the seller copilot (Rafiq), store connectors/sync (Shopify & WooCommerce with Vault credentials), approvals, and the WhatsApp Sales Agent (inbox, takeover, AI replies via Meta / Twilio / WAHA / simulator, voice-note storage & Gemini STT, AI orders with double confirmation) are in. RAG, the COD risk model, courier scoring, and `apps/ml` deployment are not. |
+| **Built so far** | Supabase Auth, workspace/catalogue/inventory/order/customer/conversation/agent/store-sync/approval schema, product & category CRUD, inventory adjustments, draft/manual orders, confirm-with-stock deduction, a streaming Business Copilot with guarded writes, Customer 360, the WhatsApp inbox (Meta / Twilio / WAHA / simulator), voice-note storage & Gemini transcription, the Python LangGraph sales agent (`apps/ml`) with a shared tool registry and audit log, AI-placed orders with double confirmation + seller approval, Shopify/WooCommerce OAuth & inventory sync, and a public `/privacy` page. |
+| **Not started** | RAG (`pgvector`), ML/COD risk model, real courier scoring, ship/return flows, `apps/ml` deployment. |
 
 When a document describes a feature, check the status table below before assuming it exists.
 
