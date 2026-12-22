@@ -17,6 +17,7 @@ const WRITE_TOOLS = new Set([
   "updateProductStock",
   "updateProductPrice",
   "updateProductDetails",
+  "createProduct",
   "createDraftOrder",
 ]);
 
@@ -83,6 +84,23 @@ function changeLines(toolName: string, input: Record<string, unknown>): string[]
     return lines;
   }
 
+  if (toolName === "createProduct") {
+    const title = String(input.title || "New product");
+    const status = shopStatus(input.status) ?? "Live on your shop";
+    const variants = Array.isArray(input.variants) ? (input.variants as Record<string, unknown>[]) : [];
+    const totalPieces = variants.reduce((sum, v) => sum + (Number(v.quantity) || 0), 0);
+    const lines = [
+      `Add “${title}” (${status}) with ${variants.length} ${variants.length === 1 ? "variant" : "variants"} and ${totalPieces} total pieces.`,
+    ];
+    for (const v of variants.slice(0, 6)) {
+      lines.push(`${String(v.title || "Default")}: ${formatRs(v.pricePkr)}, ${String(v.quantity ?? 0)} pieces.`);
+    }
+    if (variants.length > 6) {
+      lines.push(`…and ${variants.length - 6} more variants.`);
+    }
+    return lines;
+  }
+
   if (toolName === "createDraftOrder") {
     const customer = (input.customer ?? {}) as Record<string, unknown>;
     const items = Array.isArray(input.items) ? (input.items as Record<string, unknown>[]) : [];
@@ -113,6 +131,7 @@ function approvalTitle(toolName: string): string {
   if (toolName === "updateProductStock") return "Update stock?";
   if (toolName === "updateProductPrice") return "Change this price?";
   if (toolName === "updateProductDetails") return "Update this product?";
+  if (toolName === "createProduct") return "Add this product?";
   if (toolName === "createDraftOrder") return "Create this draft order?";
   return "Save this change?";
 }
@@ -121,6 +140,7 @@ function savedTitle(toolName: string): string {
   if (toolName === "updateProductStock") return "Stock updated";
   if (toolName === "updateProductPrice") return "Price updated";
   if (toolName === "updateProductDetails") return "Product updated";
+  if (toolName === "createProduct") return "Product added";
   if (toolName === "createDraftOrder") return "Draft order created";
   return "Change saved";
 }
