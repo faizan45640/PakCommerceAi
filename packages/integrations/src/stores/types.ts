@@ -82,6 +82,7 @@ export interface UpdateExternalProductInput {
   status?: "active" | "draft" | "archived";
   tags?: string[];
   categories?: string[];
+  imageUrls?: string[];
   variants?: Array<{
     externalVariantId: string;
     priceAmountMinor?: number;
