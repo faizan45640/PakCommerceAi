@@ -41,13 +41,13 @@ export type CopilotCreateProductInput = z.infer<typeof copilotCreateProductInput
 /**
  * Write-Side AI Tool: Atomic Product Creation (Product + Variants + Initial Stock in ONE call).
  *
- * Replaces multi-step `mutateDatabase` + `updateProductStock` loops so the seller
+ * Replaces multi-step product + stock loops so the seller
  * approves a single clear card and everything commits in one atomic transaction.
  */
 export function createProductTool(auth: SellerContext) {
   return {
     description:
-      "Create a new product together with ALL of its variants, prices (in PKR), initial stock quantities, tags, status (active/draft/archived), and optional categories in ONE single atomic call. Always prefer this over mutateDatabase when adding a new product. Requires seller approval once via Human-in-the-Loop.",
+      "Create a new product together with ALL of its variants, prices (in PKR), initial stock quantities, tags, status (active/draft/archived), and optional categories in ONE single atomic call. Requires seller approval once via Human-in-the-Loop.",
     inputSchema: copilotCreateProductInputSchema,
     needsApproval: true,
     execute: async (input: CopilotCreateProductInput) => {

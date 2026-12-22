@@ -145,7 +145,7 @@ describe("audit never stores SQL or buyer text", () => {
   const sql = "update customers set name = 'Ayesha Khan' where phone = '+923001234567'";
 
   it("hashes SQL fields to kind, sha256 and length", () => {
-    for (const name of ["queryDatabase", "mutateDatabase"]) {
+    for (const name of ["queryDatabase"]) {
       const def = getTools().find((t) => t.name === name)!;
       const stored = redactInput(def, {
         sql,

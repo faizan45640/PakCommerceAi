@@ -5,7 +5,6 @@ import { queryDatabaseTool } from "../copilot/tools/read/query-database.js";
 import { runProductSearch, searchProductsTool } from "../copilot/tools/read/search-products.js";
 import { createDraftOrderTool } from "../copilot/tools/write/create-draft-order.js";
 import { createProductTool } from "../copilot/tools/write/create-product.js";
-import { mutateDatabaseTool } from "../copilot/tools/write/mutate-database.js";
 import { updateProductPriceTool } from "../copilot/tools/write/update-price.js";
 import { updateProductDetailsTool } from "../copilot/tools/write/update-product.js";
 import { updateProductStockTool } from "../copilot/tools/write/update-stock.js";
@@ -129,14 +128,6 @@ registerTool(
   }),
 );
 
-registerTool(
-  fromFactory("mutateDatabase", mutateDatabaseTool, {
-    permission: "write",
-    owner: "platform",
-    sqlFields: ["sql"],
-    redact: ["queryDescription", "summary", "reason"],
-  }),
-);
 registerTool(
   fromFactory("updateProductStock", updateProductStockTool, {
     permission: "write",
