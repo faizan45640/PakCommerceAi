@@ -102,6 +102,31 @@ describe("WahaProvider", () => {
     expect(groupMsg.messages).toEqual([]);
   });
 
+  it("rewrites local or http WAHA media URLs to the configured baseUrl origin", async () => {
+    const provider = new WahaProvider(CONFIG);
+
+    const parsed = await provider.parseInbound({
+      event: "message",
+      payload: {
+        id: "false_923454655247@c.us_VM1",
+        from: "923454655247@c.us",
+        fromMe: false,
+        body: null,
+        hasMedia: true,
+        media: {
+          url: "http://localhost:3000/api/files/default/voice.oga",
+          mimetype: "audio/ogg; codecs=opus",
+        },
+      },
+    });
+    expect(parsed.messages[0]?.media).toEqual([
+      {
+        url: `${new URL(CONFIG.baseUrl).origin}/api/files/default/voice.oga`,
+        contentType: "audio/ogg; codecs=opus",
+      },
+    ]);
+  });
+
   it("maps message.ack events to DeliveryStatus", async () => {
     const provider = new WahaProvider(CONFIG);
     const parsed = await provider.parseInbound({
