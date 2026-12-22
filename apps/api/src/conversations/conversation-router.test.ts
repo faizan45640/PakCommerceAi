@@ -357,7 +357,7 @@ describe("POST /conversations/mock-inbound", () => {
   });
 
   it.each([
-    ["http media url", { NumMedia: 1, MediaUrl0: "http://example.com/a.jpg", MediaContentType0: "image/jpeg" }],
+    ["ftp media url", { NumMedia: 1, MediaUrl0: "ftp://example.com/a.jpg", MediaContentType0: "image/jpeg" }],
     ["too many media", { NumMedia: 11 }],
     ["empty message", { Body: "" }],
     ["non-phone sender", { From: "whatsapp:abc" }],

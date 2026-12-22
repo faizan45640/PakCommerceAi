@@ -3,6 +3,7 @@
 import * as React from "react";
 import { Mic, Pause, Play } from "lucide-react";
 
+import { authedFetch } from "@/lib/api/api-client";
 import { cn } from "@/lib/utils";
 
 interface VoiceNoteBubbleProps {
@@ -10,6 +11,10 @@ interface VoiceNoteBubbleProps {
   contentType: string;
   transcript?: string | null;
   inverted?: boolean;
+  workspaceId?: string | null;
+  conversationId?: string;
+  messageId?: string;
+  mediaIndex?: number;
 }
 
 function formatDuration(seconds: number): string {
@@ -37,28 +42,102 @@ export function VoiceNoteBubble({
   contentType,
   transcript,
   inverted = false,
+  workspaceId,
+  conversationId,
+  messageId,
+  mediaIndex = 0,
 }: VoiceNoteBubbleProps) {
   const audioRef = React.useRef<HTMLAudioElement | null>(null);
   const [playing, setPlaying] = React.useState(false);
   const [currentTime, setCurrentTime] = React.useState(0);
   const [duration, setDuration] = React.useState(0);
   const [loadFailed, setLoadFailed] = React.useState(false);
+  const [proxySrc, setProxySrc] = React.useState<string | null>(null);
+  const [triedProxy, setTriedProxy] = React.useState(false);
 
-  const canPlay = isPlayableHttpsUrl(url) && !loadFailed;
+  const hasProxy = Boolean(workspaceId && conversationId && messageId);
+  const directHttps = isPlayableHttpsUrl(url);
+  const activeSrc = proxySrc ?? (directHttps ? url : null);
+  const canPlay = !loadFailed && (Boolean(activeSrc) || hasProxy);
   const progress = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
+
+  // Load via authenticated API proxy when direct URL is HTTP-only (blocked as mixed content)
+  // or requires provider auth headers (WAHA X-Api-Key, Meta Bearer, Twilio Basic).
+  const fetchProxyAudio = React.useCallback(async (): Promise<string | null> => {
+    if (!workspaceId || !conversationId || !messageId || triedProxy) return null;
+    setTriedProxy(true);
+    try {
+      const params = new URLSearchParams({ workspaceId });
+      const res = await authedFetch(
+        `/api/v1/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/media/${mediaIndex}?${params.toString()}`,
+      );
+      if (!res.ok) return null;
+      const blob = await res.blob();
+      if (blob.size === 0) return null;
+      return URL.createObjectURL(blob);
+    } catch {
+      return null;
+    }
+  }, [workspaceId, conversationId, messageId, mediaIndex, triedProxy]);
+
+  React.useEffect(() => {
+    let active = true;
+    let createdUrl: string | null = null;
+    if (!directHttps && hasProxy && !proxySrc && !triedProxy) {
+      void fetchProxyAudio().then((blobUrl) => {
+        if (!active) {
+          if (blobUrl) URL.revokeObjectURL(blobUrl);
+          return;
+        }
+        if (blobUrl) {
+          createdUrl = blobUrl;
+          setProxySrc(blobUrl);
+        } else {
+          setLoadFailed(true);
+        }
+      });
+    }
+    return () => {
+      active = false;
+      if (createdUrl) URL.revokeObjectURL(createdUrl);
+    };
+  }, [directHttps, hasProxy, proxySrc, triedProxy, fetchProxyAudio]);
+
+  React.useEffect(() => {
+    return () => {
+      if (proxySrc) URL.revokeObjectURL(proxySrc);
+    };
+  }, [proxySrc]);
 
   const togglePlay = async () => {
     const el = audioRef.current;
-    if (!el || !canPlay) return;
-    if (playing) {
+    if (!canPlay) return;
+    if (playing && el) {
       el.pause();
       setPlaying(false);
       return;
     }
+    if (!activeSrc && hasProxy) {
+      const blobUrl = await fetchProxyAudio();
+      if (!blobUrl) {
+        setLoadFailed(true);
+        return;
+      }
+      setProxySrc(blobUrl);
+      return;
+    }
+    if (!el) return;
     try {
       await el.play();
       setPlaying(true);
     } catch {
+      if (!triedProxy && hasProxy) {
+        const blobUrl = await fetchProxyAudio();
+        if (blobUrl) {
+          setProxySrc(blobUrl);
+          return;
+        }
+      }
       setLoadFailed(true);
       setPlaying(false);
     }
@@ -77,6 +156,7 @@ export function VoiceNoteBubble({
       {canPlay ? (
         <div className="flex items-center gap-2.5">
           <audio
+            key={activeSrc ?? "pending"}
             ref={audioRef}
             preload="metadata"
             onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 0)}
@@ -86,11 +166,21 @@ export function VoiceNoteBubble({
               setCurrentTime(0);
             }}
             onError={() => {
+              if (!triedProxy && hasProxy) {
+                void fetchProxyAudio().then((blobUrl) => {
+                  if (blobUrl) setProxySrc(blobUrl);
+                  else {
+                    setLoadFailed(true);
+                    setPlaying(false);
+                  }
+                });
+                return;
+              }
               setLoadFailed(true);
               setPlaying(false);
             }}
           >
-            <source src={url} type={contentType.split(";")[0]?.trim() || "audio/ogg"} />
+            {activeSrc ? <source src={activeSrc} type={contentType.split(";")[0]?.trim() || "audio/ogg"} /> : null}
           </audio>
 
           <button
