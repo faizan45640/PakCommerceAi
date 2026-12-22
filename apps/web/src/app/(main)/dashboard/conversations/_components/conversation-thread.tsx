@@ -13,12 +13,21 @@ import {
   Paperclip,
   RotateCcw,
   Send,
+  Trash2,
 } from "lucide-react";
 import type { Conversation, ConversationState, Message } from "@pakcommerce/shared/conversations";
 import { toast } from "sonner";
 
 import { StatusBadge } from "@/components/dashboard/status-badge";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -33,6 +42,7 @@ import {
   fetchMessages,
   markConversationRead,
   resetConversation,
+  resetConversationCustomer,
   sendConversationMessage,
 } from "@/lib/api/conversations";
 import { fetchCurrentWorkspace } from "@/lib/api/products";
@@ -64,6 +74,7 @@ const PAGE_SIZE = 50;
 export function ConversationThread({
   conversationId,
   onConversationUpdated,
+  onCustomerReset,
   refreshTick = 0,
   renderApproval,
   inspectorOpen = true,
@@ -73,6 +84,7 @@ export function ConversationThread({
   renderApproval?: (conversation: Conversation) => React.ReactNode;
   refreshTick?: number;
   onConversationUpdated?: (conversation: Conversation) => void;
+  onCustomerReset?: () => void;
   inspectorOpen?: boolean;
   onToggleInspector?: () => void;
 }) {
@@ -95,6 +107,8 @@ export function ConversationThread({
   const [reloadKey, setReloadKey] = React.useState(0);
   const [pendingState, setPendingState] = React.useState<ConversationState | null>(null);
   const [isResetting, setIsResetting] = React.useState(false);
+  const [customerResetOpen, setCustomerResetOpen] = React.useState(false);
+  const [isResettingCustomer, setIsResettingCustomer] = React.useState(false);
   const [stateError, setStateError] = React.useState<string | null>(null);
   const [draft, setDraft] = React.useState("");
   const [isSending, setIsSending] = React.useState(false);
@@ -211,6 +225,29 @@ export function ConversationThread({
       toast.error(err instanceof ApiRequestError ? err.message : "Could not reset this chat.");
     } finally {
       setIsResetting(false);
+    }
+  }
+
+  async function wipeCustomer() {
+    if (!conversationId || !workspaceId || isResettingCustomer) return;
+    setIsResettingCustomer(true);
+    setStateError(null);
+    try {
+      const result = await resetConversationCustomer(workspaceId, conversationId);
+      setCustomerResetOpen(false);
+      const parts = [
+        `${result.deletedConversations} chat${result.deletedConversations === 1 ? "" : "s"}`,
+        `${result.deletedOrders} order${result.deletedOrders === 1 ? "" : "s"}`,
+      ];
+      if (result.restockedVariants > 0) {
+        parts.push(`${result.restockedVariants} item${result.restockedVariants === 1 ? "" : "s"} restocked`);
+      }
+      toast.success(`Customer wiped (${parts.join(", ")})`);
+      onCustomerReset?.();
+    } catch (err: unknown) {
+      toast.error(err instanceof ApiRequestError ? err.message : "Could not reset this customer.");
+    } finally {
+      setIsResettingCustomer(false);
     }
   }
 
@@ -392,15 +429,44 @@ export function ConversationThread({
               ))}
               {secondaryActions.length > 0 ? <DropdownMenuSeparator /> : null}
               <DropdownMenuItem
-                disabled={isResetting}
+                disabled={isResetting || isResettingCustomer}
                 className="text-destructive focus:text-destructive"
                 onClick={() => void resetThread()}
               >
                 <RotateCcw className="mr-2 size-3.5" />
                 {isResetting ? "Resetting…" : "Reset chat"}
               </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={isResetting || isResettingCustomer}
+                className="text-destructive focus:text-destructive"
+                onClick={() => setCustomerResetOpen(true)}
+              >
+                <Trash2 className="mr-2 size-3.5" />
+                Reset customer (wipe all)
+              </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
+
+          <Dialog open={customerResetOpen} onOpenChange={setCustomerResetOpen}>
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>Reset customer &amp; wipe all data?</DialogTitle>
+                <DialogDescription>
+                  This will permanently delete <strong>{buyerDisplayName(conversation)}</strong>, all of their chats
+                  and AI memory, and all of their orders. Stock from locally confirmed orders will be added back and
+                  synced to connected stores.
+                </DialogDescription>
+              </DialogHeader>
+              <DialogFooter>
+                <Button variant="outline" onClick={() => setCustomerResetOpen(false)} disabled={isResettingCustomer}>
+                  Cancel
+                </Button>
+                <Button variant="destructive" onClick={() => void wipeCustomer()} disabled={isResettingCustomer}>
+                  {isResettingCustomer ? "Wiping…" : "Yes, wipe customer"}
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
 
           {onToggleInspector ? (
             <Button

@@ -154,6 +154,22 @@ export async function resetConversation(workspaceId: string, id: string): Promis
   return response.data;
 }
 
+export interface ResetCustomerResult {
+  customerDeleted: boolean;
+  deletedConversations: number;
+  deletedOrders: number;
+  restockedVariants: number;
+}
+
+/** Full customer reset: restocks confirmed orders, deletes orders/chats/memory/notes and the customer. */
+export async function resetConversationCustomer(workspaceId: string, id: string): Promise<ResetCustomerResult> {
+  const response = await apiFetch<ApiDataResponse<ResetCustomerResult>>(
+    `/api/v1/conversations/${encodeURIComponent(id)}/reset-customer?${new URLSearchParams({ workspaceId }).toString()}`,
+    { method: "POST" },
+  );
+  return response.data;
+}
+
 export type OrderApprovalDecision = "approve" | "reject";
 
 // TODO(shared): replace with @pakcommerce/shared once T-086 lands.

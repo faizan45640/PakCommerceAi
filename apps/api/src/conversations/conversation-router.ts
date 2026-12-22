@@ -21,6 +21,7 @@ import {
 } from "./conversation-service.js";
 import { getAiActivity } from "./ai-activity.js";
 import { decideOrderApproval } from "./order-approval.js";
+import { resetConversationCustomer } from "./reset-customer.js";
 import { createApiSupabaseAdminClient } from "../lib/supabase.js";
 import { getActiveWhatsApp } from "../whatsapp/factory.js";
 import { isMockInboundEnabled, ingestMockInbound, mockInboundBodySchema } from "./mock-inbound.js";
@@ -209,6 +210,23 @@ conversationRouter.post("/:id/reset", async (request, response, next) => {
     }
 
     response.json({ data: await getConversation(auth, workspaceId, id) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/**
+ * Full customer reset for clean end-to-end testing: restocks inventory for
+ * locally-deducted orders, deletes all orders/chats/messages/notes/memory for
+ * that customer, and deletes the customer record itself.
+ */
+conversationRouter.post("/:id/reset-customer", async (request, response, next) => {
+  try {
+    const auth = sellerContext(request);
+    const id = parseOrThrow(idSchema, request.params.id, "conversation id");
+    const { workspaceId } = parseOrThrow(workspaceQuerySchema, request.query, "conversation query");
+
+    response.json({ data: await resetConversationCustomer(auth, workspaceId, id) });
   } catch (error) {
     next(error);
   }
