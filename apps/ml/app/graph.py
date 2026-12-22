@@ -466,7 +466,7 @@ def build_graph(
             did_broad_browse = True
             did_search = True
             try:
-                browse_content = await guarded(by_name["searchProducts"].ainvoke({"limit": 15}))
+                browse_content = await guarded(by_name["searchProducts"].ainvoke({"limit": 25}))
                 browse_data = parse_output(browse_content)
                 outputs.append(browse_data)
                 new_variants.update(str(v) for v in find_values(browse_data, "variantId"))
@@ -556,17 +556,33 @@ def build_graph(
                     want_human = True
                     content, ok = "ok, a seller will be notified", True
                 elif name == "recordOrderSummary":
-                    blocked = gate_summary(
-                        args,
-                        known_variants=known_variants | new_variants,
-                        asked=asked,
-                        new_asked=new_asked,
-                    )
-                    if blocked:
-                        content, ok = blocked, False
+                    if (
+                        summary_in
+                        and not pending
+                        and pending_known
+                        and (state.get("confirmed_yes") or is_bare_yes(state["body"]))
+                    ):
+                        content = (
+                            "blocked: the buyer already confirmed the recorded summary. "
+                            "Call createOrderDraft immediately using the recorded summary instead "
+                            "of calling recordOrderSummary again."
+                        )
+                        ok = False
                     else:
-                        new_summary = {"items": args["items"], "customer": args["customer"]}
-                        content, ok = "ok, summary recorded. Now show it and ask for a yes.", True
+                        blocked = gate_summary(
+                            args,
+                            known_variants=known_variants | new_variants,
+                            asked=asked,
+                            new_asked=new_asked,
+                        )
+                        if blocked:
+                            content, ok = blocked, False
+                        else:
+                            new_summary = {"items": args["items"], "customer": args["customer"]}
+                            content, ok = (
+                                "ok, summary recorded. Now show it and ask for a yes.",
+                                True,
+                            )
                 elif tool is None:
                     content, ok = f"Unknown tool {name}.", False
                 else:
