@@ -31,6 +31,7 @@ MAX_EDIT_PROB_FOR_YES = 0.20
 CANCEL_CONFIDENCE_THRESHOLD = 0.85
 FRUSTRATION_THRESHOLD = 0.85
 AUDIT_FLAG_THRESHOLD = 0.80
+ADDRESS_SUFFICIENT_THRESHOLD = 0.70
 
 _CONFIRM_CRITERIA: dict[str, str] = {
     "unconditional_yes": (
@@ -380,4 +381,51 @@ async def decide_confirmation(
         return _parse_confirmation(response.answers)
     except Exception as exc:  # noqa: BLE001 - fail safe to regex fallback
         log.warning("decisions API failed: %s", type(exc).__name__)
+        return None
+
+
+async def decide_address_specificity(
+    address: str,
+    *,
+    city: str = "",
+    client: Any | None = None,
+) -> bool | None:
+    """Ask Gemini Decisions if a Pakistani delivery address is specific enough for a courier.
+
+    Returns True (sufficient), False (too vague), or None (unconfigured / error -> regex fallback).
+    """
+    if not address.strip():
+        return None
+    resolved = _get_client(client)
+    if resolved is None:
+        return None
+
+    context = (
+        f"City: {city.strip()}\nAddress: {address.strip()}" if city.strip() else address.strip()
+    )
+    try:
+        response = await resolved.aio.decisions.create(
+            model=_model_name(),
+            input=context,
+            questions={
+                "address_deliverable": {
+                    "type": "noul",
+                    "instructions": (
+                        "Is this address specific enough for a Pakistani courier (TCS, Leopards, "
+                        "PostEx, Trax) to find and deliver a Cash-on-Delivery parcel (possibly "
+                        "after calling the buyer)? Accept university/campus/hostel/department "
+                        "names (e.g. 'UET KSK hostel', 'LUMS Campus', 'NUST H-12'), village/"
+                        "chak/goth/basti/mauza/tehsil/pind names (e.g. 'Chak 45 GB', 'Kacha "
+                        "Khuh', 'Village Kotli'), plazas/markets/mosques/landmarks, or street/"
+                        "house/block/sector numbers (English, Urdu, or Roman Urdu). Reject vague "
+                        "city-only, town-only, or placeholder inputs (e.g. 'Gulberg', 'Model "
+                        "Town', 'Lahore', 'home', 'near park', 'same address')."
+                    ),
+                },
+            },
+        )
+        prob = float(response.answers["address_deliverable"].noul)
+        return prob >= ADDRESS_SUFFICIENT_THRESHOLD
+    except Exception as exc:  # noqa: BLE001 - fail safe to regex fallback
+        log.warning("decisions address call failed: %s", type(exc).__name__)
         return None

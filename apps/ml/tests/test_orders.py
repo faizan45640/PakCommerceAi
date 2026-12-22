@@ -497,6 +497,26 @@ def test_single_word_addresses_still_rejected(address: str) -> None:
     assert address_is_specific(address) is False
 
 
+def test_gate_summary_respects_address_ok_override() -> None:
+    from app.orders import gate_summary
+
+    args = {
+        "items": [{"variantId": "v1", "quantity": 1}],
+        "customer": {"name": "Ali", "city": "Lahore", "addressLine": "Kacha Khuh"},
+    }
+    # Without override, regex rejects "Kacha Khuh".
+    assert (
+        gate_summary(args, known_variants={"v1"}, asked=set(), new_asked=set())
+        == "blocked: ambiguous_address. Ask for the area and street / house number "
+        "(or a specific campus, village/chak, or nearby landmark)."
+    )
+    # With Gemini Decisions override True, it passes cleanly.
+    assert (
+        gate_summary(args, known_variants={"v1"}, asked=set(), new_asked=set(), address_ok=True)
+        is None
+    )
+
+
 def test_quantity_above_limit_is_blocked(chat: Chat, shop: Shop) -> None:
     out = chat.say(
         "25 pieces",
