@@ -16,6 +16,9 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { createClient } from "@/lib/supabase/client";
+
+const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
 
 export interface StudioImage {
   id?: string;
@@ -33,6 +36,7 @@ interface ImageStudioProps {
 export function ImageStudio({ images, onChange }: ImageStudioProps) {
   const [urlInput, setUrlInput] = useState("");
   const [isUrlModalOpen, setIsUrlModalOpen] = useState(false);
+  const [isUploading, setIsUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const primaryImage = images.find((img) => img.isPrimary) || images[0];
@@ -75,18 +79,85 @@ export function ImageStudio({ images, onChange }: ImageStudioProps) {
     toast.success(shouldBePrimary ? "Main cover image set!" : "Gallery photo added!");
   }
 
-  function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
+  async function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = e.target.files ? Array.from(e.target.files) : [];
+    if (files.length === 0) return;
 
-    toast.info(
-      "Direct device upload requires cloud storage configuration. Please paste an image URL.",
-      { duration: 5000 },
+    const remainingSlots = Math.max(0, 20 - images.length);
+    if (remainingSlots === 0) {
+      toast.error("Maximum of 20 product photos reached.");
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      return;
+    }
+
+    const toUpload = files.slice(0, remainingSlots);
+    setIsUploading(true);
+    const toastId = toast.loading(
+      toUpload.length === 1 ? "Uploading photo..." : `Uploading ${toUpload.length} photos...`,
     );
 
-    // Reset input
-    if (fileInputRef.current) {
-      fileInputRef.current.value = "";
+    try {
+      const { data: sessionData } = await createClient().auth.getSession();
+      const token = sessionData.session?.access_token;
+      if (!token) {
+        toast.error("Please sign in again to upload photos.", { id: toastId });
+        return;
+      }
+
+      const uploadedUrls: string[] = [];
+      for (const file of toUpload) {
+        if (!file.type.startsWith("image/")) {
+          toast.error(`${file.name} is not an image file.`);
+          continue;
+        }
+        if (file.size > 10 * 1024 * 1024) {
+          toast.error(`${file.name} is larger than 10 MB.`);
+          continue;
+        }
+
+        const res = await fetch(`${API_URL}/api/v1/products/images/upload`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": file.type,
+          },
+          body: file,
+        });
+        const body = (await res.json().catch(() => null)) as {
+          data?: { url?: string };
+          error?: { message?: string };
+        } | null;
+
+        if (!res.ok || !body?.data?.url) {
+          toast.error(body?.error?.message ?? `Could not upload ${file.name}.`);
+          continue;
+        }
+        uploadedUrls.push(body.data.url);
+      }
+
+      if (uploadedUrls.length > 0) {
+        const nextImages = [...images];
+        for (const url of uploadedUrls) {
+          if (nextImages.some((img) => img.url === url)) continue;
+          nextImages.push({
+            url,
+            altText: null,
+            isPrimary: nextImages.length === 0,
+          });
+        }
+        onChange(nextImages);
+        toast.success(
+          uploadedUrls.length === 1 ? "Photo uploaded!" : `${uploadedUrls.length} photos uploaded!`,
+          { id: toastId },
+        );
+      } else {
+        toast.dismiss(toastId);
+      }
+    } catch {
+      toast.error("Could not upload photo right now.", { id: toastId });
+    } finally {
+      setIsUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
     }
   }
 

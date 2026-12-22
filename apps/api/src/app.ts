@@ -10,6 +10,7 @@ import { customerRouter } from "./customers/customer-router.js";
 import { conversationRouter } from "./conversations/conversation-router.js";
 import { inventoryRouter } from "./inventory/inventory-router.js";
 import { orderRouter } from "./orders/order-router.js";
+import { productImageUploadHandler } from "./products/image-upload.js";
 import { productRouter } from "./products/product-router.js";
 import { salesAgentRouter } from "./sales-agent/settings-router.js";
 import { createShopifyWebhookRouter } from "./stores/shopify-webhook-router.js";
@@ -67,6 +68,17 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
   // Before express.json(): the agent router checks its token first, then parses its
   // own body, so a disabled or unauthenticated surface never reveals a parse error.
   app.use("/api/v1/agent", createAgentRouter());
+
+  // Raw binary product-image upload (10 MB cap) mounted before express.json().
+  app.post(
+    "/api/v1/products/images/upload",
+    requireAuth(supabaseTokenVerifier),
+    express.raw({
+      type: ["image/jpeg", "image/png", "image/webp", "image/gif", "image/avif"],
+      limit: "10mb",
+    }),
+    productImageUploadHandler,
+  );
 
   app.use(express.json());
 
