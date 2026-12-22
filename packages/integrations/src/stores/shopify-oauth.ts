@@ -11,6 +11,7 @@ export const SHOPIFY_REQUIRED_WEBHOOK_TOPICS = [
   "orders/create",
   "products/create",
   "products/update",
+  "products/delete",
 ] as const;
 
 export type ShopifyWebhookTopic = (typeof SHOPIFY_REQUIRED_WEBHOOK_TOPICS)[number];

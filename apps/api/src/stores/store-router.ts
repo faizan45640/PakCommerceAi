@@ -19,6 +19,7 @@ import {
 } from "./woocommerce-oauth-service.js";
 import { enqueueStoreSync } from "../queue/store-sync-queue.js";
 import {
+  applyCategorySyncRuleNow,
   createPartnerShare,
   deleteCategorySyncRule,
   getProductChannelStatuses,
@@ -54,6 +55,7 @@ import {
   disconnectStore,
   listStores,
   listSyncLogs,
+  repairStoreWebhooks,
   syncStoreProducts,
   testStoreConnection,
 } from "./store-service.js";
@@ -317,6 +319,17 @@ storeRouter.post("/category-rules", async (request, response, next) => {
   }
 });
 
+storeRouter.post("/category-rules/:ruleId/apply", async (request, response, next) => {
+  try {
+    const auth = sellerContext(request);
+    const ruleId = parseOrThrow(idSchema, request.params.ruleId, "rule id");
+    const { workspaceId } = parseOrThrow(workspaceQuerySchema, request.query, "category rule query");
+    response.json({ data: await applyCategorySyncRuleNow(auth, workspaceId, ruleId) });
+  } catch (error) {
+    next(error);
+  }
+});
+
 storeRouter.delete("/category-rules/:ruleId", async (request, response, next) => {
   try {
     const auth = sellerContext(request);
@@ -522,6 +535,17 @@ storeRouter.post("/:id/sync", async (request, response, next) => {
     }
 
     response.json({ data: await syncStoreProducts(auth, workspaceId, storeId) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+storeRouter.post("/:id/repair-webhooks", async (request, response, next) => {
+  try {
+    const auth = sellerContext(request);
+    const storeId = parseOrThrow(idSchema, request.params.id, "store id");
+    const { workspaceId } = parseOrThrow(workspaceQuerySchema, request.query, "store query");
+    response.json({ data: await repairStoreWebhooks(auth, workspaceId, storeId, request) });
   } catch (error) {
     next(error);
   }

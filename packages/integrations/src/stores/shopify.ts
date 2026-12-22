@@ -238,6 +238,54 @@ export class ShopifyStoreConnector implements StoreConnector {
     return results;
   }
 
+  private normalizeShopifyProduct(product: ShopifyProduct): NormalizedExternalProduct {
+    const variants = (product.variants ?? []).map((variant) => {
+      const trackInventory = variant.inventory_management === "shopify";
+      return {
+        externalId: String(variant.id),
+        inventoryItemId:
+          variant.inventory_item_id != null ? String(variant.inventory_item_id) : null,
+        title: variant.title?.trim() || "Default",
+        sku: variant.sku?.trim() || null,
+        priceAmountMinor: parsePriceToMinor(variant.price),
+        compareAtAmountMinor:
+          variant.compare_at_price != null ? parsePriceToMinor(variant.compare_at_price) : null,
+        currency: this.cachedCurrency,
+        quantityOnHand: trackInventory ? Math.max(0, Number(variant.inventory_quantity ?? 0)) : null,
+        trackInventory,
+      };
+    });
+
+    return {
+      externalId: String(product.id),
+      title: product.title?.trim() || `Product ${product.id}`,
+      description: stripHtml(product.body_html),
+      vendor: product.vendor?.trim() || null,
+      status: mapShopifyStatus(product.status),
+      tags: (product.tags ?? "")
+        .split(",")
+        .map((t) => t.trim())
+        .filter(Boolean),
+      categories: product.product_type?.trim() ? [product.product_type.trim()] : [],
+      imageUrl: product.images?.[0]?.src ?? null,
+      variants,
+    };
+  }
+
+  async fetchProductById(externalProductId: string): Promise<NormalizedExternalProduct | null> {
+    try {
+      const response = await this.request(
+        this.endpoint(`/products/${encodeURIComponent(externalProductId)}.json`),
+      );
+      const data = (await response.json()) as { product?: ShopifyProduct };
+      if (!data.product) return null;
+      return this.normalizeShopifyProduct(data.product);
+    } catch (error) {
+      if (error instanceof StoreConnectorError && error.status === 404) return null;
+      throw error;
+    }
+  }
+
   private async requestJson(url: string, init: RequestInit): Promise<Response> {
     await this.ensureFreshToken();
     const response = await this.fetchImpl(url, {

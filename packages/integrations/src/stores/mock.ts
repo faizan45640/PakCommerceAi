@@ -104,6 +104,12 @@ export class MockStoreConnector implements StoreConnector {
     }));
   }
 
+  async fetchProductById(externalProductId: string): Promise<NormalizedExternalProduct | null> {
+    const found = MOCK_PK_PRODUCTS.find((p) => p.externalId === externalProductId);
+    if (!found) return null;
+    return { ...found, variants: found.variants.map((v) => ({ ...v })) };
+  }
+
   async updateInventory(): Promise<{ externalLocationId?: string | null }> {
     return {};
   }

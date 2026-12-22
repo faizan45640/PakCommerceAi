@@ -524,9 +524,18 @@ export async function pushProductEditsToConnectedStores(
   workspaceId: string,
   productId: string,
   patch: ProductEditPatch,
+  options?: { excludeStoreIds?: string[]; triggeredBy?: "manual" | "webhook" },
 ): Promise<void> {
   try {
-    await enqueueProductEditPush({ workspaceId, productId, patch });
+    await enqueueProductEditPush(
+      {
+        workspaceId,
+        productId,
+        patch,
+        ...(options?.excludeStoreIds ? { excludeStoreIds: options.excludeStoreIds } : {}),
+      },
+      options?.triggeredBy ?? "manual",
+    );
   } catch (err) {
     console.error("[channel-sync] Outbound product edit failed:", err);
   }
@@ -616,6 +625,74 @@ export async function deleteCategorySyncRule(auth: SellerContext, workspaceId: s
     .eq("id", ruleId)
     .eq("workspace_id", workspaceId);
   if (error) throw new Error(error.message, { cause: error });
+}
+
+/**
+ * Retroactively applies an existing category sync rule: publishes every
+ * non-archived product in that category (or its subcategories) that isn't
+ * already listed on the rule's target store.
+ */
+export async function applyCategorySyncRuleNow(
+  auth: SellerContext,
+  workspaceId: string,
+  ruleId: string,
+): Promise<{ totalMatched: number; published: number; alreadyListed: number; failed: number; errors: string[] }> {
+  const { data: rule, error: ruleErr } = await untyped(auth.db)
+    .from("category_sync_rules")
+    .select("id, category_id, store_id, is_active")
+    .eq("id", ruleId)
+    .eq("workspace_id", workspaceId)
+    .maybeSingle();
+  if (ruleErr) throw new Error(ruleErr.message, { cause: ruleErr });
+  if (!rule) throw new NotFoundError("Category rule not found.");
+
+  // Include direct child subcategories of the rule's category.
+  const { data: childCats } = await untyped(auth.db)
+    .from("categories")
+    .select("id")
+    .eq("workspace_id", workspaceId)
+    .eq("parent_id", rule.category_id);
+  const categoryIds = [
+    rule.category_id as string,
+    ...((childCats ?? []) as Array<{ id: string }>).map((c) => c.id),
+  ];
+
+  const { data: products, error: prodErr } = await auth.db
+    .from("products")
+    .select("id, title")
+    .eq("workspace_id", workspaceId)
+    .neq("status", "archived")
+    .overlaps("category_ids", categoryIds)
+    .limit(100);
+  if (prodErr) throw new Error(prodErr.message, { cause: prodErr });
+
+  const productList = (products ?? []) as Array<{ id: string; title: string }>;
+  let published = 0;
+  let alreadyListed = 0;
+  let failed = 0;
+  const errors: string[] = [];
+
+  for (const product of productList) {
+    try {
+      await publishProductToStore(auth, workspaceId, product.id, rule.store_id as string);
+      published += 1;
+    } catch (err) {
+      if (err instanceof ConflictError) {
+        alreadyListed += 1;
+      } else {
+        failed += 1;
+        errors.push(`${product.title}: ${err instanceof Error ? err.message : "Could not publish."}`);
+      }
+    }
+  }
+
+  return {
+    totalMatched: productList.length,
+    published,
+    alreadyListed,
+    failed,
+    errors: errors.slice(0, 5),
+  };
 }
 
 /** Partner catalog sharing CRUD (with instant revoke). */

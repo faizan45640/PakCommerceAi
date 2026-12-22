@@ -13,6 +13,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { ApiRequestError } from "@/lib/api/api-client";
 import { fetchCategories } from "@/lib/api/categories";
 import {
+  applyCategorySyncRuleApi,
   deleteCategorySyncRule,
   fetchCategorySyncRules,
   saveCategorySyncRule,
@@ -39,6 +40,7 @@ export function CategoryRulesCard({ workspaceId, stores }: CategoryRulesCardProp
   const [selectedStore, setSelectedStore] = React.useState("");
   const [saving, setSaving] = React.useState(false);
   const [removingId, setRemovingId] = React.useState<string | null>(null);
+  const [applyingId, setApplyingId] = React.useState<string | null>(null);
 
   React.useEffect(() => {
     let ignore = false;
@@ -78,6 +80,29 @@ export function CategoryRulesCard({ workspaceId, stores }: CategoryRulesCardProp
       toast.error(err instanceof ApiRequestError ? err.message : "Could not save the rule.");
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleApplyRule(rule: CategorySyncRule) {
+    if (applyingId) return;
+    setApplyingId(rule.id);
+    try {
+      const res = await applyCategorySyncRuleApi(workspaceId, rule.id);
+      if (res.failed > 0) {
+        toast.warning(
+          `Posted ${res.published} (${res.alreadyListed} already listed). ${res.failed} failed${res.errors[0] ? `: ${res.errors[0]}` : "."}`,
+        );
+      } else if (res.totalMatched === 0) {
+        toast.info(`No active products in ${catName(rule.category_id)} yet.`);
+      } else if (res.published === 0) {
+        toast.info(`All ${res.alreadyListed} product(s) are already listed on ${storeName(rule.store_id)}.`);
+      } else {
+        toast.success(`Posted ${res.published} existing product(s) to ${storeName(rule.store_id)}.`);
+      }
+    } catch (err) {
+      toast.error(err instanceof ApiRequestError ? err.message : "Could not apply rule to existing products.");
+    } finally {
+      setApplyingId(null);
     }
   }
 
@@ -184,16 +209,27 @@ export function CategoryRulesCard({ workspaceId, stores }: CategoryRulesCardProp
                     </Badge>
                   ) : null}
                 </span>
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  className="size-7 shrink-0 text-muted-foreground hover:text-destructive"
-                  aria-label={`Remove the rule for ${catName(rule.category_id)} on ${storeName(rule.store_id)}`}
-                  disabled={removingId === rule.id}
-                  onClick={() => void handleDeleteRule(rule)}
-                >
-                  <Trash2 className="size-3.5" />
-                </Button>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-7 text-[11px]"
+                    disabled={applyingId === rule.id || removingId === rule.id}
+                    onClick={() => void handleApplyRule(rule)}
+                  >
+                    {applyingId === rule.id ? "Posting…" : "Apply to existing"}
+                  </Button>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    className="size-7 shrink-0 text-muted-foreground hover:text-destructive"
+                    aria-label={`Remove the rule for ${catName(rule.category_id)} on ${storeName(rule.store_id)}`}
+                    disabled={removingId === rule.id || applyingId === rule.id}
+                    onClick={() => void handleDeleteRule(rule)}
+                  >
+                    <Trash2 className="size-3.5" />
+                  </Button>
+                </div>
               </li>
             ))}
           </ul>

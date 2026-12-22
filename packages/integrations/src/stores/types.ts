@@ -93,6 +93,7 @@ export interface StoreConnector {
   readonly provider: StoreProvider;
   verifyConnection(): Promise<StoreConnectionInfo>;
   fetchProducts(options?: { limit?: number }): Promise<NormalizedExternalProduct[]>;
+  fetchProductById?(externalProductId: string): Promise<NormalizedExternalProduct | null>;
   fetchVariants?(externalProductId: string): Promise<NormalizedExternalVariant[]>;
   updateInventory(input: InventoryUpdateInput): Promise<InventoryUpdateResult>;
   createProduct(input: PublishProductInput): Promise<PublishedProductResult>;

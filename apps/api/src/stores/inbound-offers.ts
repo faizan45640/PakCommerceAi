@@ -110,6 +110,11 @@ export function normalizeShopifyProductPayload(
         ? (payload.image as { src: string }).src
         : null;
 
+  const categories =
+    typeof payload.product_type === "string" && payload.product_type.trim()
+      ? [payload.product_type.trim()]
+      : [];
+
   return {
     externalId: String(payload.id),
     title:
@@ -122,6 +127,7 @@ export function normalizeShopifyProductPayload(
     vendor: typeof payload.vendor === "string" ? payload.vendor.trim() || null : null,
     status,
     tags,
+    categories,
     imageUrl,
     variants,
   };
@@ -165,6 +171,12 @@ export function normalizeWooCommerceProductPayload(
     ? (payload.images as Array<{ src?: string }>)
     : [];
 
+  const categories = Array.isArray(payload.categories)
+    ? (payload.categories as Array<{ name?: string }>)
+        .map((c) => c.name?.trim() ?? "")
+        .filter(Boolean)
+    : [];
+
   return {
     externalId: String(payload.id),
     title:
@@ -181,6 +193,7 @@ export function normalizeWooCommerceProductPayload(
     vendor: null,
     status,
     tags,
+    categories,
     imageUrl: images[0]?.src ?? null,
     variants,
   };
@@ -237,7 +250,26 @@ export async function recordInboundProductOffer(input: {
     return;
   }
 
-  await untyped(admin).from("store_inbound_offers").insert(row);
+  const { error: insertErr } = await untyped(admin).from("store_inbound_offers").insert(row);
+  if (insertErr) {
+    // Concurrent webhook race (e.g. products/create + products/update within ms):
+    // refresh the pending row instead of failing.
+    if (insertErr.code === "23505") {
+      await untyped(admin)
+        .from("store_inbound_offers")
+        .update({
+          title: row.title,
+          image_url: row.image_url,
+          snapshot: row.snapshot,
+          offered_at: nowIso,
+        })
+        .eq("store_id", input.storeId)
+        .eq("external_product_id", input.product.externalId)
+        .eq("status", "pending");
+      return;
+    }
+    throw new Error(insertErr.message, { cause: insertErr });
+  }
 }
 
 export async function listInboundOffers(
@@ -300,12 +332,15 @@ async function resolveProductForAccept(
   row: OfferRow,
 ): Promise<NormalizedExternalProduct> {
   const snapshot = row.snapshot as NormalizedExternalProduct;
-  const { data: store } = await untyped(auth.db)
+  // Verify seller ownership via RLS using only non-secret columns
+  // (`credentials_secret_id` SELECT is revoked from `authenticated` by Vault migration).
+  const { data: store, error: storeErr } = await untyped(auth.db)
     .from("connected_stores")
-    .select("id, workspace_id, store_url, provider, credentials_secret_id")
+    .select("id, workspace_id, store_url, provider")
     .eq("id", row.store_id)
     .eq("workspace_id", row.workspace_id)
     .maybeSingle();
+  if (storeErr) throw new Error(storeErr.message, { cause: storeErr });
   if (!store) throw new NotFoundError("Store not found.");
 
   const storeRow = store as {
@@ -313,12 +348,22 @@ async function resolveProductForAccept(
     workspace_id: string;
     store_url: string;
     provider: StoreProvider;
-    credentials_secret_id: string | null;
   };
 
-  if (storeRow.credentials_secret_id) {
+  // Load Vault secret reference using the server-only admin client.
+  const admin = createApiSupabaseAdminClient();
+  const { data: secretRow } = await untyped(admin)
+    .from("connected_stores")
+    .select("credentials_secret_id")
+    .eq("id", storeRow.id)
+    .eq("workspace_id", storeRow.workspace_id)
+    .maybeSingle();
+  const credentialsSecretId = (secretRow as { credentials_secret_id?: string | null } | null)
+    ?.credentials_secret_id ?? null;
+
+  if (credentialsSecretId) {
     try {
-      const credentials = await readStoreCredentialsSecret(storeRow.credentials_secret_id);
+      const credentials = await readStoreCredentialsSecret(credentialsSecretId);
       const connector = createStoreConnector(
         storeRow.store_url,
         credentials,
@@ -327,9 +372,16 @@ async function resolveProductForAccept(
           ? buildShopifyConnectorOptions(storeRow.id, storeRow.workspace_id)
           : undefined,
       );
-      const products = await connector.fetchProducts({ limit: 200 });
-      const live = products.find((p) => p.externalId === row.external_product_id);
-      if (live && live.variants.length > 0) return live;
+
+      // Prefer single-product fetch (avoids pulling 200 products & misses #201+).
+      if (connector.fetchProductById) {
+        const single = await connector.fetchProductById(row.external_product_id);
+        if (single && single.variants.length > 0) return single;
+      } else {
+        const products = await connector.fetchProducts({ limit: 200 });
+        const live = products.find((p) => p.externalId === row.external_product_id);
+        if (live && live.variants.length > 0) return live;
+      }
 
       if (
         snapshot &&
@@ -346,6 +398,7 @@ async function resolveProductForAccept(
             vendor: snapshot.vendor ?? null,
             status: snapshot.status ?? "active",
             tags: snapshot.tags ?? [],
+            categories: snapshot.categories ?? [],
             imageUrl: snapshot.imageUrl ?? row.image_url,
             variants,
           };
