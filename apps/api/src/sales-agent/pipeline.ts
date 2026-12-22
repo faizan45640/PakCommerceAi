@@ -198,6 +198,8 @@ async function runTurn(db: AppSupabaseClient, input: AgentTurnInput, deps: Pipel
   const { media: enrichedMedia, changed: mediaChanged } = await transcribeMessageMedia(rawMedia, {
     env: deps.env,
     fetchImpl: deps.fetchImpl,
+    workspaceId: input.workspaceId,
+    messageId: input.messageId,
   });
   if (mediaChanged) {
     const { error: mediaUpdateErr } = await db

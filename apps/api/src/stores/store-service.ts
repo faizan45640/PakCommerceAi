@@ -19,6 +19,7 @@ import {
 
 import { ConflictError, NotFoundError, ValidationError } from "../lib/http-errors.js";
 import { createApiSupabaseAdminClient } from "../lib/supabase.js";
+import { mirrorExternalImageToStorage } from "../lib/storage.js";
 import type { SellerContext } from "../middleware/seller-context.js";
 import { createProduct } from "../products/product-service.js";
 import { slugifyTitle } from "../products/product-slug.js";
@@ -373,6 +374,11 @@ async function upsertPrimaryProductImage(
   product: NormalizedExternalProduct,
 ): Promise<void> {
   if (!product.imageUrl) return;
+  const persistedUrl = await mirrorExternalImageToStorage(
+    store.workspace_id,
+    productId,
+    product.imageUrl,
+  );
   const { data: existingImages } = await db
     .from("product_images")
     .select("id, url, is_primary")
@@ -380,13 +386,13 @@ async function upsertPrimaryProductImage(
     .eq("workspace_id", store.workspace_id);
 
   const images = (existingImages ?? []) as Array<{ id: string; url: string; is_primary: boolean }>;
-  if (images.some((img) => img.url === product.imageUrl)) return;
+  if (images.some((img) => img.url === persistedUrl)) return;
 
   const primary = images.find((img) => img.is_primary);
   if (primary) {
     await db
       .from("product_images")
-      .update({ url: product.imageUrl, alt_text: product.title.slice(0, 160) })
+      .update({ url: persistedUrl, alt_text: product.title.slice(0, 160) })
       .eq("id", primary.id);
     return;
   }
@@ -395,7 +401,7 @@ async function upsertPrimaryProductImage(
     product_id: productId,
     workspace_id: store.workspace_id,
     seller_id: sellerId,
-    url: product.imageUrl,
+    url: persistedUrl,
     alt_text: product.title.slice(0, 160),
     position: 0,
     is_primary: true,

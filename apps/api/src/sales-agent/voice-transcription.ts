@@ -1,3 +1,5 @@
+import { isSupabaseStorageUrl, uploadVoiceNoteToStorage, VOICE_NOTES_BUCKET } from "../lib/storage.js";
+
 /**
  * WhatsApp voice-note transcription using Google AI Studio's `gemini-3.8-flash`
  * model via the `v1beta/interactions` REST API.
@@ -26,6 +28,9 @@ export interface MessageMediaRecord {
 export interface TranscriptionOptions {
   env?: NodeJS.ProcessEnv;
   fetchImpl?: typeof fetch;
+  /** When provided, downloaded audio bytes are persisted permanently to Supabase Storage. */
+  workspaceId?: string;
+  messageId?: string;
 }
 
 /** True for `audio/*` MIME types (including parameters such as `; codecs=opus`). */
@@ -320,19 +325,26 @@ export async function transcribeMessageMedia(
   options: TranscriptionOptions = {},
 ): Promise<{ media: MessageMediaRecord[]; changed: boolean }> {
   const env = options.env ?? process.env;
-  if (media.length === 0 || !env.GEMINI_API_KEY?.trim()) {
+  const hasGeminiKey = Boolean(env.GEMINI_API_KEY?.trim());
+  const canPersist = Boolean(options.workspaceId && options.messageId);
+  if (media.length === 0 || (!hasGeminiKey && !canPersist)) {
     return { media, changed: false };
   }
 
   let changed = false;
   const updated: MessageMediaRecord[] = [];
 
-  for (const item of media) {
+  for (let index = 0; index < media.length; index += 1) {
+    const item = media[index]!;
     const contentType = typeof item.contentType === "string" ? item.contentType : "";
     const url = typeof item.url === "string" ? item.url : "";
     const existingTranscript = typeof item.transcript === "string" ? item.transcript.trim() : "";
+    const alreadyStored = Boolean(url && isSupabaseStorageUrl(url, VOICE_NOTES_BUCKET));
 
-    if (!isAudioContentType(contentType) || !url || existingTranscript) {
+    const needsTranscript = hasGeminiKey && !existingTranscript;
+    const needsPersist = canPersist && !alreadyStored;
+
+    if (!isAudioContentType(contentType) || !url || (!needsTranscript && !needsPersist)) {
       updated.push(item);
       continue;
     }
@@ -343,17 +355,37 @@ export async function transcribeMessageMedia(
       continue;
     }
 
-    const transcript = await transcribeAudioWithGemini(
-      downloaded.bytes,
-      contentType || downloaded.mimeType,
-      options,
-    );
-    if (transcript) {
-      updated.push({ ...item, transcript });
-      changed = true;
-    } else {
-      updated.push(item);
+    let nextItem: MessageMediaRecord = item;
+    let itemChanged = false;
+
+    if (needsPersist && options.workspaceId && options.messageId) {
+      const permanentUrl = await uploadVoiceNoteToStorage(
+        options.workspaceId,
+        options.messageId,
+        index,
+        downloaded.bytes,
+        contentType || downloaded.mimeType,
+      );
+      if (permanentUrl && permanentUrl !== url) {
+        nextItem = { ...nextItem, url: permanentUrl };
+        itemChanged = true;
+      }
     }
+
+    if (needsTranscript) {
+      const transcript = await transcribeAudioWithGemini(
+        downloaded.bytes,
+        contentType || downloaded.mimeType,
+        options,
+      );
+      if (transcript) {
+        nextItem = { ...nextItem, transcript };
+        itemChanged = true;
+      }
+    }
+
+    updated.push(nextItem);
+    if (itemChanged) changed = true;
   }
 
   return { media: updated, changed };
