@@ -1,3 +1,5 @@
+import { isSupabaseStorageUrl, uploadVoiceNoteToStorage, VOICE_NOTES_BUCKET } from "../lib/storage.js";
+
 /**
  * WhatsApp voice-note transcription using Google AI Studio's `gemini-3.8-flash`
  * model via the `v1beta/interactions` REST API.
@@ -26,6 +28,9 @@ export interface MessageMediaRecord {
 export interface TranscriptionOptions {
   env?: NodeJS.ProcessEnv;
   fetchImpl?: typeof fetch;
+  /** When provided, downloaded audio bytes are persisted permanently to Supabase Storage. */
+  workspaceId?: string;
+  messageId?: string;
 }
 
 /** True for `audio/*` MIME types (including parameters such as `; codecs=opus`). */
@@ -168,13 +173,22 @@ export async function downloadAudioMedia(
   return null;
 }
 
-/** Extracts transcript text from Gemini Interactions API response shapes. */
+/** Extracts transcript text from Gemini Interactions / GenerateContent / Transcribe response shapes. */
 export function extractTranscriptText(payload: unknown): string | null {
   if (!payload || typeof payload !== "object") return null;
   const obj = payload as Record<string, unknown>;
 
   if (typeof obj.output_text === "string" && obj.output_text.trim()) {
     return obj.output_text.trim();
+  }
+  if (typeof obj.transcript === "string" && obj.transcript.trim()) {
+    return obj.transcript.trim();
+  }
+  if (Array.isArray(obj.segments)) {
+    const segs = obj.segments
+      .map((s) => (s && typeof s === "object" && typeof (s as { text?: unknown }).text === "string" ? (s as { text: string }).text.trim() : ""))
+      .filter(Boolean);
+    if (segs.length > 0) return segs.join(" ").trim();
   }
 
   const outputs = obj.outputs;
@@ -194,6 +208,22 @@ export function extractTranscriptText(payload: unknown): string | null {
             (block as { text: string }).text.trim()
           ) {
             parts.push((block as { text: string }).text.trim());
+          }
+        }
+      }
+    }
+    if (parts.length > 0) return parts.join("\n").trim();
+  }
+
+  const candidates = obj.candidates;
+  if (Array.isArray(candidates)) {
+    const parts: string[] = [];
+    for (const cand of candidates) {
+      const content = cand && typeof cand === "object" ? (cand as { content?: { parts?: unknown[] } }).content : undefined;
+      if (Array.isArray(content?.parts)) {
+        for (const p of content.parts) {
+          if (p && typeof p === "object" && typeof (p as { text?: unknown }).text === "string" && (p as { text: string }).text.trim()) {
+            parts.push((p as { text: string }).text.trim());
           }
         }
       }
@@ -279,6 +309,8 @@ export async function transcribeAudioWithGemini(
     const data = await response.json().catch(() => null);
     const text = extractTranscriptText(data);
     if (text) return text;
+    const keys = data && typeof data === "object" ? Object.keys(data as Record<string, unknown>).join(",") : typeof data;
+    console.warn(`[voice-transcription] Gemini (${model}) returned no transcript (keys: ${keys})`);
   }
 
   return null;
@@ -293,19 +325,26 @@ export async function transcribeMessageMedia(
   options: TranscriptionOptions = {},
 ): Promise<{ media: MessageMediaRecord[]; changed: boolean }> {
   const env = options.env ?? process.env;
-  if (media.length === 0 || !env.GEMINI_API_KEY?.trim()) {
+  const hasGeminiKey = Boolean(env.GEMINI_API_KEY?.trim());
+  const canPersist = Boolean(options.workspaceId && options.messageId);
+  if (media.length === 0 || (!hasGeminiKey && !canPersist)) {
     return { media, changed: false };
   }
 
   let changed = false;
   const updated: MessageMediaRecord[] = [];
 
-  for (const item of media) {
+  for (let index = 0; index < media.length; index += 1) {
+    const item = media[index]!;
     const contentType = typeof item.contentType === "string" ? item.contentType : "";
     const url = typeof item.url === "string" ? item.url : "";
     const existingTranscript = typeof item.transcript === "string" ? item.transcript.trim() : "";
+    const alreadyStored = Boolean(url && isSupabaseStorageUrl(url, VOICE_NOTES_BUCKET));
 
-    if (!isAudioContentType(contentType) || !url || existingTranscript) {
+    const needsTranscript = hasGeminiKey && !existingTranscript;
+    const needsPersist = canPersist && !alreadyStored;
+
+    if (!isAudioContentType(contentType) || !url || (!needsTranscript && !needsPersist)) {
       updated.push(item);
       continue;
     }
@@ -316,17 +355,37 @@ export async function transcribeMessageMedia(
       continue;
     }
 
-    const transcript = await transcribeAudioWithGemini(
-      downloaded.bytes,
-      contentType || downloaded.mimeType,
-      options,
-    );
-    if (transcript) {
-      updated.push({ ...item, transcript });
-      changed = true;
-    } else {
-      updated.push(item);
+    let nextItem: MessageMediaRecord = item;
+    let itemChanged = false;
+
+    if (needsPersist && options.workspaceId && options.messageId) {
+      const permanentUrl = await uploadVoiceNoteToStorage(
+        options.workspaceId,
+        options.messageId,
+        index,
+        downloaded.bytes,
+        contentType || downloaded.mimeType,
+      );
+      if (permanentUrl && permanentUrl !== url) {
+        nextItem = { ...nextItem, url: permanentUrl };
+        itemChanged = true;
+      }
     }
+
+    if (needsTranscript) {
+      const transcript = await transcribeAudioWithGemini(
+        downloaded.bytes,
+        contentType || downloaded.mimeType,
+        options,
+      );
+      if (transcript) {
+        nextItem = { ...nextItem, transcript };
+        itemChanged = true;
+      }
+    }
+
+    updated.push(nextItem);
+    if (itemChanged) changed = true;
   }
 
   return { media: updated, changed };

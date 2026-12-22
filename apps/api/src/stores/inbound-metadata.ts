@@ -1,6 +1,7 @@
 import type { StoreProvider } from "@pakcommerce/shared";
 
 import { createApiSupabaseAdminClient } from "../lib/supabase.js";
+import { mirrorExternalImageToStorage } from "../lib/storage.js";
 import { slugifyTitle } from "../products/product-slug.js";
 import { pushProductEditsToConnectedStores } from "./channel-control-service.js";
 import type { ProductEditVariantPatch } from "./outbound-sync.js";
@@ -128,7 +129,13 @@ export async function applyInboundProductMetadataAndFanOut(
       .eq("workspace_id", input.workspaceId);
   }
 
+  let persistedImageUrl: string | undefined;
   if (input.imageUrl) {
+    persistedImageUrl = await mirrorExternalImageToStorage(
+      input.workspaceId,
+      input.productId,
+      input.imageUrl,
+    );
     const { data: existingPrimary } = await untyped(admin)
       .from("product_images")
       .select("id, url")
@@ -136,11 +143,11 @@ export async function applyInboundProductMetadataAndFanOut(
       .eq("is_primary", true)
       .maybeSingle();
     if (existingPrimary?.id) {
-      if (existingPrimary.url !== input.imageUrl) {
+      if (existingPrimary.url !== persistedImageUrl) {
         await untyped(admin)
           .from("product_images")
           .update({
-            url: input.imageUrl,
+            url: persistedImageUrl,
             alt_text: (input.title ?? "").slice(0, 160) || null,
             source: { provider: input.provider, externalId: input.externalProductId },
           })
@@ -151,7 +158,7 @@ export async function applyInboundProductMetadataAndFanOut(
         product_id: input.productId,
         workspace_id: input.workspaceId,
         seller_id: input.sellerId,
-        url: input.imageUrl,
+        url: persistedImageUrl,
         alt_text: (input.title ?? "").slice(0, 160) || null,
         position: 0,
         is_primary: true,
