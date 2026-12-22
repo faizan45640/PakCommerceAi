@@ -254,6 +254,36 @@ export class WooCommerceStoreConnector implements StoreConnector {
     return results;
   }
 
+  async fetchProductById(externalProductId: string): Promise<NormalizedExternalProduct | null> {
+    try {
+      const currency = await this.resolveCurrency();
+      const response = await this.request(
+        this.endpoint(`/products/${encodeURIComponent(externalProductId)}`),
+      );
+      const product = await this.parseJsonSafe<WooProduct>(response);
+      if (!product || product.id === undefined) return null;
+      const variants = await this.resolveVariants(product, currency);
+      return {
+        externalId: String(product.id),
+        title: product.name?.trim() || `Product ${product.id}`,
+        description: stripHtml(product.short_description || product.description),
+        vendor: null,
+        status: mapWooStatus(product.status),
+        tags: (product.tags ?? [])
+          .map((t) => t.name?.trim() ?? "")
+          .filter(Boolean),
+        categories: (product.categories ?? [])
+          .map((c) => c.name?.trim() ?? "")
+          .filter(Boolean),
+        imageUrl: product.images?.[0]?.src ?? null,
+        variants,
+      };
+    } catch (error) {
+      if (error instanceof StoreConnectorError && error.status === 404) return null;
+      throw error;
+    }
+  }
+
   private normalizeVariations(
     variations: WooVariation[],
     currency: string,

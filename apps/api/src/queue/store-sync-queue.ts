@@ -27,6 +27,7 @@ export interface PushProductEditJobInput {
   workspaceId: string;
   productId: string;
   patch: ProductEditPatch;
+  excludeStoreIds?: string[];
   triggeredBy: "manual" | "webhook";
 }
 
@@ -145,6 +146,7 @@ export function startStoreSyncWorker(): void {
         workspaceId: data.workspaceId,
         productId: data.productId,
         patch: data.patch,
+        ...(data.excludeStoreIds ? { excludeStoreIds: data.excludeStoreIds } : {}),
       });
       if (result.failed > 0) {
         throw new Error(`Outbound product edit push failed for ${result.failed} store(s).`);
@@ -199,9 +201,13 @@ export async function enqueueStoreSync(input: StoreSyncJobInput): Promise<Enqueu
 export async function enqueuePushStockJob(input: PushStockJobInput): Promise<EnqueueStoreSyncResult> {
   const queue = getOrCreateQueue();
   if (!queue) return { queued: false, jobId: null };
+  const excludeKey =
+    input.excludeStoreIds && input.excludeStoreIds.length > 0
+      ? `-ex-${[...input.excludeStoreIds].sort().join(",")}`
+      : "";
   const deterministic = input.variantIds.length === 1;
-  const jobId = deterministic
-    ? `push-stock-${input.workspaceId}-${input.variantIds[0]}`
+  let jobId = deterministic
+    ? `push-stock-${input.workspaceId}-${input.variantIds[0]}${excludeKey}`
     : `push-stock-${randomUUID()}`;
 
   if (deterministic) {
@@ -210,7 +216,12 @@ export async function enqueuePushStockJob(input: PushStockJobInput): Promise<Enq
       const state = await existing.getState();
       if (state === "completed" || state === "failed") {
         await existing.remove().catch(() => undefined);
+      } else if (state === "active") {
+        // An active job may have already read the previous stock quantity;
+        // queue a follow-up job so the newer stock change is never dropped.
+        jobId = `push-stock-${randomUUID()}`;
       } else {
+        // Waiting/delayed job will read latest stock at execution time.
         return { queued: true, jobId };
       }
     }

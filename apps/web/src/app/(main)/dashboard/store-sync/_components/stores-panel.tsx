@@ -18,7 +18,13 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { ApiRequestError } from "@/lib/api/api-client";
-import { disconnectStore, fetchSyncLogs, syncStoreProducts, testStoreConnection } from "@/lib/api/stores";
+import {
+  disconnectStore,
+  fetchSyncLogs,
+  repairStoreWebhooksApi,
+  syncStoreProducts,
+  testStoreConnection,
+} from "@/lib/api/stores";
 import {
   type ImportTone,
   importResultSentence,
@@ -105,6 +111,25 @@ export function StoresPanel({ workspaceId, stores, onStoresChange, onConnectClic
       else toast.error(updated.lastSyncError ?? `PakCommerce can't reach ${store.name}. Try connecting it again.`);
     } catch (err) {
       toast.error(err instanceof ApiRequestError ? err.message : "Couldn't check the connection.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleRepairWebhooks(store: StoreSummary) {
+    if (busyId) return;
+    setBusyId(store.id);
+    try {
+      const result = await repairStoreWebhooksApi(workspaceId, store.id);
+      if (result.failed.length > 0) {
+        toast.warning(
+          `${store.name}: registered ${result.registered.length} webhook(s); ${result.failed.length} failed (${result.failed[0]!.topic}: ${result.failed[0]!.reason}).`,
+        );
+      } else {
+        toast.success(`${store.name}: all ${result.registered.length} webhooks are registered.`);
+      }
+    } catch (err) {
+      toast.error(err instanceof ApiRequestError ? err.message : "Couldn't repair webhooks.");
     } finally {
       setBusyId(null);
     }
@@ -215,6 +240,18 @@ export function StoresPanel({ workspaceId, stores, onStoresChange, onConnectClic
                       >
                         Check connection
                       </Button>
+                      {store.provider !== "mock" ? (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-7 text-xs"
+                          disabled={busy || store.status !== "connected"}
+                          title="Re-register webhook topics (create, update, delete, orders)"
+                          onClick={() => void handleRepairWebhooks(store)}
+                        >
+                          Repair webhooks
+                        </Button>
+                      ) : null}
                       <Button
                         size="sm"
                         variant="outline"

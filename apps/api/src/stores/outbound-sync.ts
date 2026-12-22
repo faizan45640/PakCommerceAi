@@ -55,6 +55,7 @@ export interface PushProductEditsInput {
   workspaceId: string;
   productId: string;
   patch: ProductEditPatch;
+  excludeStoreIds?: string[];
 }
 
 export interface PushProductEditsResult {
@@ -353,6 +354,7 @@ export async function pushProductEditsToStores(
       variantLinks: Array<{ variantId: string; externalVariantId: string }>;
     }
   >();
+  const excluded = new Set(input.excludeStoreIds ?? []);
   for (const row of (links ?? []) as Array<{
     store_id: string;
     variant_id: string;
@@ -360,6 +362,7 @@ export async function pushProductEditsToStores(
     external_variant_id: string;
     sync_enabled: boolean;
   }>) {
+    if (excluded.has(row.store_id)) continue;
     const key = `${row.store_id}:${row.external_product_id}`;
     const existing = targetMap.get(key);
     if (existing) {
@@ -532,6 +535,7 @@ export async function enqueueProductEditPush(
     workspaceId: input.workspaceId,
     productId: input.productId,
     patch: input.patch,
+    ...(input.excludeStoreIds ? { excludeStoreIds: input.excludeStoreIds } : {}),
     triggeredBy,
   });
   if (queued.queued) return queued;

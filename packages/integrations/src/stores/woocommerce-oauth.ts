@@ -6,6 +6,7 @@ export const WOOCOMMERCE_DEFAULT_SCOPE = "read_write";
 export const WOOCOMMERCE_REQUIRED_WEBHOOK_TOPICS = [
   "product.created",
   "product.updated",
+  "product.deleted",
   "order.created",
 ] as const;
 

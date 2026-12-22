@@ -111,6 +111,19 @@ export async function disconnectStore(workspaceId: string, storeId: string): Pro
   await apiFetch(`/api/v1/stores/${encodeURIComponent(storeId)}?${query}`, { method: "DELETE" });
 }
 
+export async function repairStoreWebhooksApi(
+  workspaceId: string,
+  storeId: string,
+): Promise<{ registered: string[]; failed: Array<{ topic: string; reason: string }> }> {
+  const query = new URLSearchParams({ workspaceId }).toString();
+  const response = await apiFetch<
+    ApiDataResponse<{ registered: string[]; failed: Array<{ topic: string; reason: string }> }>
+  >(`/api/v1/stores/${encodeURIComponent(storeId)}/repair-webhooks?${query}`, {
+    method: "POST",
+  });
+  return response.data;
+}
+
 export async function fetchSyncGroups(workspaceId: string): Promise<SyncGroup[]> {
   const query = new URLSearchParams({ workspaceId }).toString();
   const response = await apiFetch<ApiDataResponse<SyncGroup[]>>(`/api/v1/stores/sync-groups?${query}`);
@@ -304,6 +317,31 @@ export async function deleteCategorySyncRule(workspaceId: string, ruleId: string
   await apiFetch(`/api/v1/stores/category-rules/${encodeURIComponent(ruleId)}?${query}`, {
     method: "DELETE",
   });
+}
+
+export async function applyCategorySyncRuleApi(
+  workspaceId: string,
+  ruleId: string,
+): Promise<{
+  totalMatched: number;
+  published: number;
+  alreadyListed: number;
+  failed: number;
+  errors: string[];
+}> {
+  const query = new URLSearchParams({ workspaceId }).toString();
+  const response = await apiFetch<
+    ApiDataResponse<{
+      totalMatched: number;
+      published: number;
+      alreadyListed: number;
+      failed: number;
+      errors: string[];
+    }>
+  >(`/api/v1/stores/category-rules/${encodeURIComponent(ruleId)}/apply?${query}`, {
+    method: "POST",
+  });
+  return response.data;
 }
 
 export interface PartnerShare {

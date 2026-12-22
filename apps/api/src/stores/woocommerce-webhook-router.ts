@@ -13,6 +13,11 @@ import {
   normalizeWooCommerceProductPayload,
   recordInboundProductOffer,
 } from "./inbound-offers.js";
+import {
+  applyInboundProductMetadataAndFanOut,
+  handleInboundProductDeleted,
+} from "./inbound-metadata.js";
+import type { ProductEditVariantPatch } from "./outbound-sync.js";
 import { applyInboundStoreStock } from "./store-inbound.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -139,6 +144,12 @@ export function createWooCommerceWebhookRouter(): Router {
         const nowIso = new Date().toISOString();
         if (topic === "order.created") {
           await importExternalOrder(mapWooCommerceOrderPayload(matched, payload));
+        } else if (topic === "product.deleted" && payload.id !== undefined) {
+          await handleInboundProductDeleted({
+            storeId: matched.id,
+            workspaceId: matched.workspace_id,
+            externalProductId: String(payload.id),
+          });
         } else if (
           (topic === "product.updated" || topic === "product.created") &&
           payload.id !== undefined
@@ -158,37 +169,20 @@ export function createWooCommerceWebhookRouter(): Router {
             sync_enabled: boolean;
           }>;
           const linkList = allLinks.filter((link) => link.sync_enabled);
+          const normalizedOffer = normalizeWooCommerceProductPayload(payload);
           if (allLinks.length === 0) {
-            const normalized = normalizeWooCommerceProductPayload(payload);
-            if (normalized) {
+            if (normalizedOffer) {
               await recordInboundProductOffer({
                 storeId: matched.id,
                 workspaceId: matched.workspace_id,
                 sellerId: matched.seller_id,
                 provider: "woocommerce",
-                product: normalized,
+                product: normalizedOffer,
               });
             }
           } else if (linkList.length > 0) {
             const productId = linkList[0]!.product_id;
-            const rawStatus = String(payload.status ?? "").toLowerCase();
-            const status =
-              rawStatus === "publish" ? "active" : rawStatus === "trash" ? "archived" : "draft";
-
-            const productPatch: Record<string, unknown> = {};
-            if (typeof payload.name === "string" && payload.name.trim()) {
-              productPatch.title = payload.name.trim();
-            }
-            if (typeof payload.status === "string" && payload.status.trim()) {
-              productPatch.status = status;
-            }
-            if (Object.keys(productPatch).length > 0) {
-              await untyped(admin)
-                .from("products")
-                .update(productPatch)
-                .eq("id", productId)
-                .eq("workspace_id", matched.workspace_id);
-            }
+            const variantPatches: ProductEditVariantPatch[] = [];
 
             const isVariable =
               String(payload.type ?? "").toLowerCase() === "variable" || linkList.length > 1;
@@ -218,6 +212,11 @@ export function createWooCommerceWebhookRouter(): Router {
                   price_amount_minor: normalized.priceAmountMinor,
                 };
                 if (normalized.sku !== undefined) patch.sku = normalized.sku;
+                variantPatches.push({
+                  variantId: link.variant_id,
+                  priceAmountMinor: normalized.priceAmountMinor,
+                  ...(normalized.sku !== undefined ? { sku: normalized.sku } : {}),
+                });
                 if (
                   normalized.trackInventory &&
                   normalized.quantityOnHand !== null
@@ -251,10 +250,20 @@ export function createWooCommerceWebhookRouter(): Router {
 
               // Simple product: the payload itself describes the only linked variant.
               const patch: Record<string, unknown> = {};
+              const fanOutVariant: ProductEditVariantPatch = { variantId: link.variant_id };
               if (payload.price !== undefined && payload.price !== "") {
-                patch.price_amount_minor = parsePriceToMinor(String(payload.price));
+                const priceMinor = parsePriceToMinor(String(payload.price));
+                patch.price_amount_minor = priceMinor;
+                fanOutVariant.priceAmountMinor = priceMinor;
               }
-              if (typeof payload.sku === "string") patch.sku = payload.sku.trim() || null;
+              if (typeof payload.sku === "string") {
+                const skuVal = payload.sku.trim() || null;
+                patch.sku = skuVal;
+                fanOutVariant.sku = skuVal;
+              }
+              if (fanOutVariant.priceAmountMinor !== undefined || fanOutVariant.sku !== undefined) {
+                variantPatches.push(fanOutVariant);
+              }
               if (Object.keys(patch).length > 0) {
                 await untyped(admin)
                   .from("product_variants")
@@ -282,6 +291,43 @@ export function createWooCommerceWebhookRouter(): Router {
                   .eq("id", link.id);
               }
             }
+
+            const rawStatus = String(payload.status ?? "").toLowerCase();
+            const status =
+              payload.status !== undefined
+                ? rawStatus === "publish"
+                  ? "active"
+                  : rawStatus === "trash"
+                    ? "archived"
+                    : "draft"
+                : undefined;
+
+            await applyInboundProductMetadataAndFanOut({
+              sourceStoreId: matched.id,
+              workspaceId: matched.workspace_id,
+              sellerId: matched.seller_id,
+              provider: "woocommerce",
+              externalProductId: extProductId,
+              productId,
+              ...(normalizedOffer
+                ? {
+                    title: normalizedOffer.title,
+                    description: normalizedOffer.description,
+                    status: normalizedOffer.status,
+                    tags: normalizedOffer.tags,
+                    ...(normalizedOffer.categories && normalizedOffer.categories.length > 0
+                      ? { categories: normalizedOffer.categories }
+                      : {}),
+                    ...(normalizedOffer.imageUrl ? { imageUrl: normalizedOffer.imageUrl } : {}),
+                  }
+                : {
+                    ...(typeof payload.name === "string" && payload.name.trim()
+                      ? { title: payload.name.trim() }
+                      : {}),
+                    ...(status !== undefined ? { status } : {}),
+                  }),
+              variantPatches,
+            });
           }
         }
       } catch (error) {

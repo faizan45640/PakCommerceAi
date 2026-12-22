@@ -12,7 +12,7 @@ import { StockConflictsCard } from "@/components/store-sync/stock-conflicts-card
 import { Card, CardContent } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { fetchCurrentWorkspace } from "@/lib/api/products";
-import { fetchStockConflicts, fetchStores } from "@/lib/api/stores";
+import { fetchInboundOffers, fetchStockConflicts, fetchStores } from "@/lib/api/stores";
 
 import { ConnectStoreDialog } from "./connect-store-dialog";
 import { HowSyncWorks } from "./how-sync-works";
@@ -57,6 +57,7 @@ export function StoreSyncWorkspace({ initialTab }: { initialTab: StoreSyncTab })
   const [connectOpen, setConnectOpen] = React.useState(false);
   const [attempt, setAttempt] = React.useState(0);
   const [conflictCount, setConflictCount] = React.useState(0);
+  const [offerCount, setOfferCount] = React.useState(0);
 
   useConnectRedirectToast();
 
@@ -67,15 +68,17 @@ export function StoreSyncWorkspace({ initialTab }: { initialTab: StoreSyncTab })
       setError(null);
       try {
         const workspace = await fetchCurrentWorkspace();
-        const [nextStores, conflicts] = await Promise.all([
+        const [nextStores, conflicts, offers] = await Promise.all([
           fetchStores(workspace.id),
           // The tab badge must show even when the page opens on another tab.
           fetchStockConflicts(workspace.id).catch(() => []),
+          fetchInboundOffers(workspace.id).catch(() => []),
         ]);
         if (ignore) return;
         setWorkspaceId(workspace.id);
         setStores(nextStores);
         setConflictCount(conflicts.length);
+        setOfferCount(offers.length);
       } catch (err) {
         if (!ignore) setError(err instanceof Error ? err.message : "Could not load your stores.");
       } finally {
@@ -128,12 +131,12 @@ export function StoreSyncWorkspace({ initialTab }: { initialTab: StoreSyncTab })
             <TabsList className="w-fit gap-1">
               <TabsTrigger value="stores" className="gap-1.5">
                 Stores
-                {conflictCount > 0 ? (
+                {conflictCount + offerCount > 0 ? (
                   <span
                     className="rounded-full bg-amber-500/20 px-1.5 text-[10px] text-amber-800 tabular-nums dark:text-amber-200"
-                    aria-label={`${conflictCount} stock ${conflictCount === 1 ? "conflict needs" : "conflicts need"} your decision`}
+                    aria-label={`${conflictCount + offerCount} items need your attention`}
                   >
-                    {conflictCount}
+                    {conflictCount + offerCount}
                   </span>
                 ) : null}
               </TabsTrigger>

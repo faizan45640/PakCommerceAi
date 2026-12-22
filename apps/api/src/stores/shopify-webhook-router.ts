@@ -7,6 +7,11 @@ import {
   normalizeShopifyProductPayload,
   recordInboundProductOffer,
 } from "./inbound-offers.js";
+import {
+  applyInboundProductMetadataAndFanOut,
+  handleInboundProductDeleted,
+} from "./inbound-metadata.js";
+import type { ProductEditVariantPatch } from "./outbound-sync.js";
 import { applyInboundStoreStock } from "./store-inbound.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -139,6 +144,12 @@ export function createShopifyWebhookRouter(): Router {
                   externalLocationId: locationId,
                 });
               }
+            } else if (topic === "products/delete" && payload.id !== undefined) {
+              await handleInboundProductDeleted({
+                storeId: store.id,
+                workspaceId: store.workspace_id,
+                externalProductId: String(payload.id),
+              });
             } else if (
               (topic === "products/update" || topic === "products/create") &&
               payload.id !== undefined
@@ -158,8 +169,8 @@ export function createShopifyWebhookRouter(): Router {
                 sync_enabled: boolean;
               }>;
               const linkList = allLinks.filter((link) => link.sync_enabled);
+              const normalized = normalizeShopifyProductPayload(payload);
               if (allLinks.length === 0) {
-                const normalized = normalizeShopifyProductPayload(payload);
                 if (normalized) {
                   await recordInboundProductOffer({
                     storeId: store.id,
@@ -174,20 +185,7 @@ export function createShopifyWebhookRouter(): Router {
               if (linkList.length === 0) continue;
 
               const productId = linkList[0]!.product_id;
-              if (typeof payload.title === "string") {
-                const rawStatus = String(payload.status ?? "").toLowerCase();
-                const status =
-                  rawStatus === "active"
-                    ? "active"
-                    : rawStatus === "archived"
-                      ? "archived"
-                      : "draft";
-                await untyped(admin)
-                  .from("products")
-                  .update({ title: payload.title, status })
-                  .eq("id", productId)
-                  .eq("workspace_id", store.workspace_id);
-              }
+              const variantPatches: ProductEditVariantPatch[] = [];
 
               const variants = Array.isArray(payload.variants)
                 ? (payload.variants as Array<Record<string, unknown>>)
@@ -203,10 +201,20 @@ export function createShopifyWebhookRouter(): Router {
                 const variantId = link.variant_id;
 
                 const updatePatch: Record<string, unknown> = {};
+                const fanOutVariant: ProductEditVariantPatch = { variantId };
                 if (typeof v.title === "string" && v.title.trim()) updatePatch.title = v.title.trim();
-                if (v.sku !== undefined) updatePatch.sku = typeof v.sku === "string" ? v.sku.trim() || null : null;
+                if (v.sku !== undefined) {
+                  const skuVal = typeof v.sku === "string" ? v.sku.trim() || null : null;
+                  updatePatch.sku = skuVal;
+                  fanOutVariant.sku = skuVal;
+                }
                 if (v.price !== undefined) {
-                  updatePatch.price_amount_minor = parsePriceToMinor(String(v.price));
+                  const priceMinor = parsePriceToMinor(String(v.price));
+                  updatePatch.price_amount_minor = priceMinor;
+                  fanOutVariant.priceAmountMinor = priceMinor;
+                }
+                if (fanOutVariant.priceAmountMinor !== undefined || fanOutVariant.sku !== undefined) {
+                  variantPatches.push(fanOutVariant);
                 }
                 if (Object.keys(updatePatch).length > 0) {
                   await untyped(admin)
@@ -240,6 +248,41 @@ export function createShopifyWebhookRouter(): Router {
                   })
                   .eq("id", link.id);
               }
+
+              const rawStatus = String(payload.status ?? "").toLowerCase();
+              const status =
+                payload.status !== undefined
+                  ? rawStatus === "active"
+                    ? "active"
+                    : rawStatus === "archived"
+                      ? "archived"
+                      : "draft"
+                  : undefined;
+
+              await applyInboundProductMetadataAndFanOut({
+                sourceStoreId: store.id,
+                workspaceId: store.workspace_id,
+                sellerId: store.seller_id,
+                provider: "shopify",
+                externalProductId: extProductId,
+                productId,
+                ...(normalized
+                  ? {
+                      title: normalized.title,
+                      description: normalized.description,
+                      status: normalized.status,
+                      tags: normalized.tags,
+                      ...(normalized.categories && normalized.categories.length > 0
+                        ? { categories: normalized.categories }
+                        : {}),
+                      ...(normalized.imageUrl ? { imageUrl: normalized.imageUrl } : {}),
+                    }
+                  : {
+                      ...(typeof payload.title === "string" ? { title: payload.title } : {}),
+                      ...(status !== undefined ? { status } : {}),
+                    }),
+                variantPatches,
+              });
             }
           }
         }

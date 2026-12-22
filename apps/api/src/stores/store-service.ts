@@ -10,6 +10,8 @@ import type {
 import {
   buildCredentialHint,
   createStoreConnector,
+  registerShopifyWebhooks,
+  registerWooCommerceWebhooks,
   StoreConnectorError,
   type NormalizedExternalProduct,
   type StoreCredentials,
@@ -25,7 +27,9 @@ import {
   createStoreCredentialsSecret,
   deleteVaultSecret,
   readStoreCredentialsSecret,
+  readVaultSecret,
 } from "./credential-vault.js";
+import { resolveApiPublicUrl } from "./shopify-oauth-service.js";
 import { applyInboundStoreStock } from "./store-inbound.js";
 
 const STORE_PUBLIC_COLUMNS =
@@ -305,6 +309,56 @@ export async function disconnectStore(
   if (error) throw new Error(error.message, { cause: error });
 }
 
+/** Re-registers all required webhook topics (including create/delete) for an existing store. */
+export async function repairStoreWebhooks(
+  auth: SellerContext,
+  workspaceId: string,
+  storeId: string,
+  request?: import("express").Request,
+): Promise<{ registered: string[]; failed: Array<{ topic: string; reason: string }> }> {
+  const store = await assertStoreOwned(auth, workspaceId, storeId);
+  if (store.provider === "mock") {
+    return { registered: [], failed: [] };
+  }
+
+  const admin = createApiSupabaseAdminClient();
+  const { data: secretRow } = await untyped(admin)
+    .from("connected_stores")
+    .select("credentials_secret_id, webhook_secret_id")
+    .eq("id", storeId)
+    .eq("workspace_id", workspaceId)
+    .maybeSingle();
+
+  const payload = await readStoreCredentialsSecret(
+    (secretRow as { credentials_secret_id?: string | null } | null)?.credentials_secret_id ?? null,
+  );
+  const baseUrl = resolveApiPublicUrl(request);
+
+  if (store.provider === "shopify" && payload.provider === "shopify") {
+    return registerShopifyWebhooks({
+      storeUrl: store.store_url,
+      accessToken: payload.credentials.accessToken,
+      apiVersion: payload.credentials.apiVersion,
+      callbackUrl: `${baseUrl}/api/v1/webhooks/shopify`,
+    });
+  }
+
+  if (store.provider === "woocommerce" && payload.provider === "woocommerce") {
+    const webhookSecretId =
+      (secretRow as { webhook_secret_id?: string | null } | null)?.webhook_secret_id ?? null;
+    const webhookSecret = webhookSecretId ? await readVaultSecret(webhookSecretId) : undefined;
+    return registerWooCommerceWebhooks({
+      storeUrl: store.store_url,
+      consumerKey: payload.credentials.consumerKey,
+      consumerSecret: payload.credentials.consumerSecret,
+      callbackUrl: `${baseUrl}/api/v1/webhooks/woocommerce`,
+      ...(webhookSecret ? { secret: webhookSecret } : {}),
+    });
+  }
+
+  return { registered: [], failed: [] };
+}
+
 function buildImportErrorSummary(errors: string[]): string | null {
   if (errors.length === 0) return null;
   return errors.slice(0, 5).join(" | ").slice(0, 1000);
@@ -475,9 +529,15 @@ async function linkExternalProductBySlug(
   );
   if (links.length === 0) return false;
 
-  await untyped(auth.db).from("product_external_links").upsert(links, {
-    onConflict: "store_id,external_product_id,external_variant_id",
-  });
+  const { error: upsertErr } = await untyped(auth.db)
+    .from("product_external_links")
+    .upsert(links, {
+      onConflict: "store_id,external_product_id,external_variant_id",
+    });
+  if (upsertErr) {
+    console.warn(`[store-service] Failed to link external product by slug:`, upsertErr.message);
+    return false;
+  }
   return true;
 }
 
@@ -552,6 +612,7 @@ async function upsertExternalProduct(
   auth: SellerContext,
   store: StoreRow,
   product: NormalizedExternalProduct,
+  allowRelink = true,
 ): Promise<"created" | "updated" | "skipped"> {
   if (product.variants.length === 0) return "skipped";
   const nowIso = new Date().toISOString();
@@ -693,19 +754,25 @@ async function upsertExternalProduct(
       })
       .filter(Boolean);
 
-    if (skuLinks.length > 0) {
-      await untyped(auth.db).from("product_external_links").upsert(skuLinks, {
-        onConflict: "store_id,external_product_id,external_variant_id",
-      });
-      // Re-enter so title/price/stock refresh through the linked path.
-      return upsertExternalProduct(auth, store, product);
+    if (skuLinks.length > 0 && allowRelink) {
+      const { error: skuUpsertErr } = await untyped(auth.db)
+        .from("product_external_links")
+        .upsert(skuLinks, {
+          onConflict: "store_id,external_product_id,external_variant_id",
+        });
+      if (skuUpsertErr) {
+        console.warn(`[store-service] Failed to link external product by SKU:`, skuUpsertErr.message);
+      } else {
+        // Re-enter once so title/price/stock refresh through the linked path.
+        return upsertExternalProduct(auth, store, product, false);
+      }
     }
   }
 
   // Null/empty SKUs are common on Woo/Shopify demos. Match by slug so reconnect
   // and second-store imports don't die on "slug already used".
-  if (await linkExternalProductBySlug(auth, store, product, nowIso)) {
-    return upsertExternalProduct(auth, store, product);
+  if (allowRelink && (await linkExternalProductBySlug(auth, store, product, nowIso))) {
+    return upsertExternalProduct(auth, store, product, false);
   }
 
   try {
