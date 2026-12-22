@@ -68,7 +68,8 @@ export function createProductTool(auth: SellerContext) {
         ? [
             {
               name: optionName,
-              values: input.variants.map((v) => v.title),
+              values: [...new Set(input.variants.map((v) => v.title))],
+              position: 0,
             },
           ]
         : [];
@@ -94,6 +95,12 @@ export function createProductTool(auth: SellerContext) {
           inventory: {
             trackInventory: variant.trackInventory,
             quantityOnHand: variant.trackInventory ? variant.quantity : null,
+            lowStockThreshold: null,
+            state: !variant.trackInventory
+              ? "untracked"
+              : variant.quantity === 0
+                ? "out_of_stock"
+                : "in_stock",
           },
           position: index,
         })),
