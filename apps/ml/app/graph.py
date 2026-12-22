@@ -191,6 +191,12 @@ def system_prompt(
         )
     if has_tools:
         rules.append("Use the tools to look up products and stock before answering about them.")
+        rules.append(
+            "Never say a category or product type is unavailable unless you first ran searchProducts "
+            "with NO query (broad catalog browse) to see what the shop actually carries. Map casual "
+            "words like 'tech' -> earbuds/charger/watch/electronics or 'kapre' -> clothes/kurta/shalwar "
+            "kameez before concluding nothing exists."
+        )
         rules.extend(ORDER_RULES)
         if pending:
             rules.append(pending)
@@ -450,6 +456,29 @@ def build_graph(
         want_human = False
         summary_in = state.get("summary_in")
         new_summary: dict[str, Any] | None = None
+        did_broad_browse = False
+        did_search = False
+
+        async def run_broad_catalog_browse(reason: str) -> str | None:
+            nonlocal did_broad_browse, did_search
+            if did_broad_browse or "searchProducts" not in by_name:
+                return None
+            did_broad_browse = True
+            did_search = True
+            try:
+                browse_content = await guarded(by_name["searchProducts"].ainvoke({"limit": 15}))
+                browse_data = parse_output(browse_content)
+                outputs.append(browse_data)
+                new_variants.update(str(v) for v in find_values(browse_data, "variantId"))
+                calls.append({"name": "searchProducts", "ok": True})
+                return (
+                    f"{reason} Here is the shop's current catalog (unfiltered). "
+                    "Check by meaning/category before replying or saying anything is unavailable:\n"
+                    f"{browse_content}"
+                )
+            except ToolException:
+                calls.append({"name": "searchProducts", "ok": False})
+                return None
 
         def result(**fields: Any) -> dict[str, Any]:
             return {
@@ -469,6 +498,18 @@ def build_graph(
             msgs.append(ai)
             requested = getattr(ai, "tool_calls", None) or []
             if not requested:
+                if (
+                    intent == "product_search"
+                    and not did_search
+                    and not did_broad_browse
+                    and "searchProducts" in by_name
+                ):
+                    hint = await run_broad_catalog_browse(
+                        "You have not checked the catalog yet for this product search."
+                    )
+                    if hint:
+                        msgs.append(HumanMessage(hint))
+                        continue
                 text = _text(ai)
                 if not text:
                     return handoff("empty_reply")
@@ -506,6 +547,7 @@ def build_graph(
                 if want_human:
                     return result(reply=text, handoff_required=True, handoff_reason="needs_human")
                 return result(reply=text)
+            pending_browse_hint: str | None = None
             for call in requested:
                 name, args = call["name"], strip_phone(call.get("args") or {})
                 tool = by_name.get(name)
@@ -571,6 +613,18 @@ def build_graph(
                             new_summary = None
                 calls.append({"name": name, "ok": ok})
                 msgs.append(ToolMessage(content=str(content), tool_call_id=call["id"]))
+                if name == "searchProducts":
+                    did_search = True
+                if ok and name == "searchProducts":
+                    query_arg = str(args.get("query") or "").strip()
+                    if not query_arg:
+                        did_broad_browse = True
+                    elif isinstance(data, dict) and data.get("total") == 0 and not did_broad_browse:
+                        pending_browse_hint = await run_broad_catalog_browse(
+                            f"Your keyword search for '{query_arg}' returned 0 results."
+                        )
+            if pending_browse_hint:
+                msgs.append(HumanMessage(pending_browse_hint))
         return handoff("tool_loop_limit")
 
     def finalize_node(state: AgentState) -> dict[str, Any]:
