@@ -13,7 +13,6 @@ import {
 import { CheckCircle2, Loader2, PackageSearch, XCircle } from "lucide-react";
 
 const WRITE_TOOLS = new Set([
-  "mutateDatabase",
   "updateProductStock",
   "updateProductPrice",
   "updateProductDetails",

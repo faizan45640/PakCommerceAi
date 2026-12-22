@@ -28,7 +28,6 @@ const TOOL_LABELS: Record<string, string> = {
   getSchema: "Schema lookup",
   queryDatabase: "Data lookup",
   createDraftOrder: "Draft order",
-  mutateDatabase: "Data change",
   updateProductStock: "Stock update",
   updateProductPrice: "Price update",
   updateProductDetails: "Product update",

@@ -101,13 +101,14 @@ orders (a purchase; drafts do not touch stock — confirmation is the stock even
   customer_id uuid (the customer this order belongs to; set automatically from the phone),
   subtotal_amount_minor integer (= sum of line totals), shipping_fee_amount_minor integer,
   total_amount_minor integer (= subtotal + shipping), currency text (= 'PKR' only),
-  note text, confirmed_at timestamptz, cancelled_at timestamptz,
+  note text, created_via text, conversation_id uuid, created_by_tool_call_id uuid,
+  confirmed_at timestamptz, cancelled_at timestamptz,
   created_at timestamptz, updated_at timestamptz
-  Note: orders are created only by the createDraftOrder tool (drafts only);
-  never INSERT or UPDATE orders, order lines or status through mutateDatabase.
+  Note: orders are created only by the createDraftOrder tool (drafts only).
+  There is no raw SQL write tool.
   Status / confirmed_at / cancelled_at change only through
   transition_order_status (the seller does this on the Orders page; confirm
-  deducts stock with a sale movement). Do not invent confirmation via raw SQL.
+  deducts stock with a sale movement). Do not invent confirmation via SQL.
 
 order_items (line snapshots on an order; mutable only while parent is draft)
   id uuid (PK), order_id uuid, product_id uuid, variant_id uuid,
@@ -165,7 +166,7 @@ Common queries:
 - Aggregated catalogue (price range, stock, variant count): SELECT * FROM product_list_view
 - Out-of-stock: SELECT p.title FROM products p JOIN product_variants v ON v.product_id = p.id WHERE v.inventory_state = 'out_of_stock'
 - Recent drafts: SELECT id, customer_name, total_amount_minor, channel, created_at FROM orders WHERE status = 'draft' ORDER BY created_at DESC
-- Top customers by spend: SELECT name, phone, city, lifetime_spend_amount_minor FROM customer_summary ORDER BY lifetime_spend_amount_minor DESC LIMIT 10
+- Top customers by spend: SELECT name, city, lifetime_spend_amount_minor FROM customer_summary ORDER BY lifetime_spend_amount_minor DESC LIMIT 10
 - Order with lines: SELECT o.id, oi.title, oi.quantity, oi.line_total_amount_minor FROM orders o JOIN order_items oi ON oi.order_id = o.id`;
 
 /**

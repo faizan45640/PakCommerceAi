@@ -3,7 +3,7 @@ import request from "supertest";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createApp } from "../app.js";
-import { copilotRouter } from "./copilot-router.js";
+import { copilotRouter, resolveSupersededApprovals } from "./copilot-router.js";
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -86,5 +86,54 @@ describe("copilot routes", () => {
     expect(response.text).toContain('"type":"text-start"');
     expect(response.text).toContain('"type":"text-delta"');
     expect(response.text).toContain('"delta":"**Rafiq"');
+  });
+});
+
+describe("resolveSupersededApprovals", () => {
+  it("converts dangling approval-requested parts to output-error when a new user message arrives", () => {
+    const messages = [
+      { id: "u1", role: "user", parts: [{ type: "text", text: "Change price" }] },
+      {
+        id: "a1",
+        role: "assistant",
+        parts: [
+          {
+            type: "tool-updateProductPrice",
+            toolCallId: "tc1",
+            state: "approval-requested",
+            input: { variantId: "v1", newPricePkr: 2500 },
+            approval: { id: "ap1" },
+          },
+        ],
+      },
+      { id: "u2", role: "user", parts: [{ type: "text", text: "Actually leave it" }] },
+    ] as unknown as Parameters<typeof resolveSupersededApprovals>[0];
+
+    const resolved = resolveSupersededApprovals(messages);
+    const part = resolved[1]!.parts[0] as unknown as Record<string, unknown>;
+    expect(part.state).toBe("output-error");
+    expect(String(part.errorText)).toContain("nothing was saved");
+  });
+
+  it("leaves approval-requested parts untouched when the incoming message is an assistant approval response", () => {
+    const messages = [
+      {
+        id: "a1",
+        role: "assistant",
+        parts: [
+          {
+            type: "tool-updateProductPrice",
+            toolCallId: "tc1",
+            state: "approval-requested",
+            input: { variantId: "v1", newPricePkr: 2500 },
+            approval: { id: "ap1" },
+          },
+        ],
+      },
+    ] as unknown as Parameters<typeof resolveSupersededApprovals>[0];
+
+    const resolved = resolveSupersededApprovals(messages);
+    const part = resolved[0]!.parts[0] as unknown as Record<string, unknown>;
+    expect(part.state).toBe("approval-requested");
   });
 });
