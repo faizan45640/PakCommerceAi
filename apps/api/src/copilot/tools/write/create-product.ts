@@ -6,28 +6,36 @@ import { createProduct } from "../../../products/product-service.js";
 import { getCurrentWorkspace } from "../../../workspaces/workspace-service.js";
 
 export const copilotCreateProductVariantSchema = z.object({
-  title: z.string().min(1).max(160).describe("Variant label, e.g. '256GB' or 'Medium / Black'"),
-  sku: z.string().min(1).max(80).optional().describe("Optional SKU, e.g. 'IPH18PM-256'"),
-  pricePkr: z.number().nonnegative().describe("Variant price in Pakistani Rupees (PKR), e.g. 400000"),
-  compareAtPricePkr: z.number().nonnegative().optional().describe("Optional crossed-out price in PKR"),
-  quantity: z.number().int().nonnegative().default(0).describe("Initial pieces in stock for this variant"),
+  title: z.string().trim().min(1).max(160).describe("Variant label, e.g. '256GB' or 'Large'"),
+  sku: z.string().trim().max(80).nullish().describe("Optional SKU, e.g. 'IPH18PM-256'"),
+  pricePkr: z.coerce.number().nonnegative().describe("Variant price in Pakistani Rupees (PKR), e.g. 4000"),
+  compareAtPricePkr: z.coerce.number().nonnegative().nullish().describe("Optional crossed-out price in PKR"),
+  quantity: z.coerce.number().int().nonnegative().default(0).describe("Initial pieces in stock for this variant"),
   trackInventory: z.boolean().default(true).describe("Whether to track stock quantity for this variant"),
 });
 
 export const copilotCreateProductInputSchema = z.object({
-  title: z.string().min(1).max(255).describe("Product title, e.g. 'iPhone 18 Pro Max'"),
-  description: z.string().max(5000).optional().describe("Optional short product description"),
+  title: z.string().trim().min(1).max(255).describe("Product title, e.g. 'White Shirt'"),
+  description: z.string().max(5000).nullish().describe("Optional short product description"),
   status: z
     .enum(["active", "draft", "archived"])
     .default("active")
     .describe("Product status: active = Live, draft = Not listed yet, archived = Hidden"),
-  tags: z.array(z.string().min(1).max(60)).max(25).default([]).describe("Search tags, e.g. ['iphone', 'apple', 'tech']"),
-  categoryIds: z.array(z.string().uuid()).max(10).default([]).describe("Optional workspace category UUIDs"),
+  tags: z
+    .array(z.string().trim().min(1).max(60))
+    .max(25)
+    .nullish()
+    .describe("Search tags, e.g. ['shirt', 'white', 'large']"),
+  categoryIds: z
+    .array(z.string().uuid())
+    .max(10)
+    .nullish()
+    .describe("Optional workspace category UUIDs"),
   optionName: z
     .string()
-    .min(1)
+    .trim()
     .max(60)
-    .optional()
+    .nullish()
     .describe("Option name when there are multiple variants, e.g. 'Storage' or 'Size'"),
   variants: z
     .array(copilotCreateProductVariantSchema)
@@ -68,18 +76,18 @@ export function createProductTool(auth: SellerContext) {
       const parsed = createProductInputSchema.parse({
         workspaceId,
         title: input.title,
-        description: input.description ?? null,
+        description: input.description?.trim() || null,
         status: input.status,
-        tags: input.tags,
-        categoryIds: input.categoryIds,
+        tags: input.tags ?? [],
+        categoryIds: input.categoryIds ?? [],
         options,
         variants: input.variants.map((variant, index) => ({
           title: variant.title,
-          sku: variant.sku ?? null,
+          sku: variant.sku?.trim() || null,
           status: "active",
           price: { amountMinor: Math.round(variant.pricePkr * 100), currency: "PKR" },
           compareAtPrice:
-            variant.compareAtPricePkr !== undefined
+            variant.compareAtPricePkr != null
               ? { amountMinor: Math.round(variant.compareAtPricePkr * 100), currency: "PKR" }
               : null,
           optionValues: optionName ? [{ optionName, value: variant.title }] : [],
