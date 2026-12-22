@@ -57,7 +57,12 @@ export async function processInbound(
       await work();
     } catch (error) {
       if (isPermanent(error)) {
-        console.error(`whatsapp ${label} skipped: invalid`, error instanceof Error ? error.name : "error");
+        if (error instanceof ZodError) {
+          const paths = error.issues.map((issue) => `${issue.path.join(".") || "(root)"}:${issue.code}`).join(", ");
+          console.error(`whatsapp ${label} skipped: invalid ZodError [${paths}]`);
+        } else {
+          console.error(`whatsapp ${label} skipped: invalid`, error instanceof Error ? error.name : "error");
+        }
       } else {
         console.error(`whatsapp ${label} failed: will retry`, error instanceof Error ? error.name : "error");
         transient = error;

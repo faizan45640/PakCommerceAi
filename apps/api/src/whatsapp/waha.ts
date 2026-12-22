@@ -122,6 +122,31 @@ function readHeader(
 
 const ONE_HOUR_MS = 60 * 60 * 1000;
 
+/**
+ * WAHA inside Docker/VM often emits `http://localhost:3000/api/files/...` (or an
+ * `http://` URL on the same host) even when accessed through an HTTPS tunnel/proxy.
+ * Rewrite those to `baseUrl` so `messageMediaSchema` (HTTPS-only) accepts them and
+ * the API can actually download the bytes from the reachable WAHA endpoint.
+ */
+export function normalizeWahaMediaUrl(rawUrl: string, baseUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    const base = new URL(baseUrl);
+    const host = parsed.hostname.toLowerCase();
+    const isLocalHost = host === "localhost" || host === "127.0.0.1" || host === "0.0.0.0";
+    if (isLocalHost || (parsed.protocol === "http:" && host === base.hostname.toLowerCase())) {
+      return `${base.origin}${parsed.pathname}${parsed.search}`;
+    }
+    if (parsed.protocol === "http:" && base.protocol === "https:") {
+      parsed.protocol = "https:";
+      return parsed.toString();
+    }
+    return parsed.toString();
+  } catch {
+    return rawUrl;
+  }
+}
+
 function sleep(ms: number): Promise<void> {
   return ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
 }
@@ -177,8 +202,8 @@ export class WahaProvider implements WhatsAppProvider {
       const media: MessageMedia[] = [];
       if (msg.data.media?.url) {
         media.push({
-          url: msg.data.media.url,
-          contentType: msg.data.media.mimetype ?? "application/octet-stream",
+          url: normalizeWahaMediaUrl(msg.data.media.url, this.config.baseUrl),
+          contentType: msg.data.media.mimetype?.trim().slice(0, 100) || "application/octet-stream",
         });
       }
 
