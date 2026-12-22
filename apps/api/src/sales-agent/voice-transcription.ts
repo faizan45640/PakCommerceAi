@@ -1,5 +1,5 @@
 /**
- * WhatsApp voice-note transcription using Google AI Studio's `gemini-transcribe-1`
+ * WhatsApp voice-note transcription using Google AI Studio's `gemini-3.8-flash`
  * model via the `v1beta/interactions` REST API.
  *
  * Keeps zero extra SDK dependencies and degrades gracefully (returns no transcript
@@ -7,8 +7,10 @@
  * cannot be downloaded, or Gemini returns an error.
  */
 
-export const DEFAULT_GEMINI_TRANSCRIBE_MODEL = "gemini-transcribe-1";
+export const DEFAULT_GEMINI_TRANSCRIBE_MODEL = "gemini-3.8-flash";
 const GEMINI_INTERACTIONS_URL = "https://generativelanguage.googleapis.com/v1beta/interactions";
+const TRANSCRIBE_PROMPT =
+  "Transcribe this WhatsApp customer voice note accurately word-for-word. It may be in Urdu, Roman Urdu, English, or a mix of these languages. Return only the transcription text with no extra commentary or labels.";
 const MAX_AUDIO_BYTES = 16 * 1024 * 1024; // 16 MB (WhatsApp inbound limit)
 const DOWNLOAD_TIMEOUT_MS = 15_000;
 const TRANSCRIBE_TIMEOUT_MS = 30_000;
@@ -47,17 +49,58 @@ function isTwilioHost(url: string): boolean {
   }
 }
 
-function buildTwilioAuthHeader(url: string, env: NodeJS.ProcessEnv): string | null {
-  if (!isTwilioHost(url)) return null;
-  const sid = env.TWILIO_ACCOUNT_SID?.trim();
-  const token = env.TWILIO_AUTH_TOKEN?.trim();
-  if (!sid || !token) return null;
-  return `Basic ${Buffer.from(`${sid}:${token}`, "utf8").toString("base64")}`;
+function isWahaOrigin(url: string, env: NodeJS.ProcessEnv): boolean {
+  const baseUrl = env.WAHA_BASE_URL?.trim();
+  if (!baseUrl) return false;
+  try {
+    return new URL(url).origin.toLowerCase() === new URL(baseUrl).origin.toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
+function isMetaHost(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return (
+      host === "graph.facebook.com" ||
+      host.endsWith(".facebook.com") ||
+      host.endsWith(".fbcdn.net") ||
+      host.endsWith(".fbsbx.com") ||
+      host.endsWith(".whatsapp.net")
+    );
+  } catch {
+    return false;
+  }
+}
+
+function buildMediaAuthHeaders(url: string, env: NodeJS.ProcessEnv): Record<string, string> {
+  if (isTwilioHost(url)) {
+    const sid = env.TWILIO_ACCOUNT_SID?.trim();
+    const token = env.TWILIO_AUTH_TOKEN?.trim();
+    if (sid && token) {
+      return { Authorization: `Basic ${Buffer.from(`${sid}:${token}`, "utf8").toString("base64")}` };
+    }
+  }
+  if (isWahaOrigin(url, env)) {
+    const apiKey = env.WAHA_API_KEY?.trim();
+    if (apiKey) {
+      return { "X-Api-Key": apiKey };
+    }
+  }
+  if (isMetaHost(url)) {
+    const accessToken = env.WHATSAPP_ACCESS_TOKEN?.trim();
+    if (accessToken) {
+      return { Authorization: `Bearer ${accessToken}` };
+    }
+  }
+  return {};
 }
 
 /**
- * Downloads audio media bytes with redirect-safe auth handling (Twilio Basic auth
- * is attached only for `*.twilio.com` and stripped on any cross-host redirect).
+ * Downloads audio media bytes with redirect-safe auth handling (provider headers
+ * are attached only for matching Twilio, WAHA, or Meta hosts and stripped on any
+ * cross-host redirect).
  */
 export async function downloadAudioMedia(
   url: string,
@@ -68,13 +111,13 @@ export async function downloadAudioMedia(
 
   let currentUrl = url;
   for (let hop = 0; hop < 3; hop += 1) {
-    const authHeader = buildTwilioAuthHeader(currentUrl, env);
+    const authHeaders = buildMediaAuthHeaders(currentUrl, env);
     let response: Response;
     try {
       response = await fetchImpl(currentUrl, {
         method: "GET",
         redirect: "manual",
-        ...(authHeader ? { headers: { Authorization: authHeader } } : {}),
+        ...(Object.keys(authHeaders).length > 0 ? { headers: authHeaders } : {}),
         signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
       });
     } catch (error) {
@@ -160,7 +203,7 @@ export function extractTranscriptText(payload: unknown): string | null {
   return null;
 }
 
-/** Calls `gemini-transcribe-1` on the Interactions API with inline base64 audio. */
+/** Calls `gemini-3.8-flash` (or `GEMINI_TRANSCRIBE_MODEL`) on the Interactions API with inline base64 audio. */
 export async function transcribeAudioWithGemini(
   audioBytes: Uint8Array,
   mimeType: string,
@@ -189,11 +232,13 @@ export async function transcribeAudioWithGemini(
         model,
         input: [
           {
+            type: "text",
+            text: TRANSCRIBE_PROMPT,
+          },
+          {
             type: "audio",
-            inline_data: {
-              mime_type: normalizeAudioMimeType(mimeType),
-              data: base64Data,
-            },
+            mime_type: normalizeAudioMimeType(mimeType),
+            data: base64Data,
           },
         ],
       }),

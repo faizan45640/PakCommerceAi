@@ -8,7 +8,6 @@ import {
   Check,
   CheckCheck,
   MessageSquare,
-  Mic,
   MoreHorizontal,
   PanelRight,
   Paperclip,
@@ -57,6 +56,7 @@ import {
   prependOlder,
   toChronological,
 } from "./conversation-thread-model";
+import { VoiceNoteBubble } from "./voice-note-bubble";
 
 const PAGE_SIZE = 50;
 
@@ -594,9 +594,20 @@ function MessageBubble({ message }: { message: Message }) {
         ) : null}
         {message.media.map((media, index) => {
           const chip = mediaChip(media);
+          if (media.contentType.toLowerCase().startsWith("audio/")) {
+            return (
+              <VoiceNoteBubble
+                key={index}
+                url={media.url}
+                contentType={media.contentType}
+                transcript={media.transcript}
+                inverted={side === "right" && !isAi}
+              />
+            );
+          }
           const content = (
             <>
-              {chip.label === "Voice note" ? <Mic className="size-3" /> : <Paperclip className="size-3" />}
+              <Paperclip className="size-3" />
               {chip.label}
             </>
           );
