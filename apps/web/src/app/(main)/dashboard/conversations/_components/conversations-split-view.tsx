@@ -2,6 +2,7 @@
 
 import * as React from "react";
 
+import { useRouter } from "next/navigation";
 import type { Conversation } from "@pakcommerce/shared/conversations";
 
 import { ConversationCustomerPanel } from "./conversation-customer-panel";
@@ -18,6 +19,7 @@ const LIVE_POLL_MS = 5000;
  * Chats (left rail) | Thread (flex-1 center) | Collapsible Inspector (right rail).
  */
 export function ConversationsSplitView({ selectedId }: { selectedId?: string }) {
+  const router = useRouter();
   const [updated, setUpdated] = React.useState<Conversation | null>(null);
   const [refreshTick, setRefreshTick] = React.useState(0);
   const [inspectorOpen, setInspectorOpen] = React.useState(true);
@@ -40,6 +42,11 @@ export function ConversationsSplitView({ selectedId }: { selectedId?: string }) 
           key={selectedId ?? "none"}
           conversationId={selectedId}
           onConversationUpdated={setUpdated}
+          onCustomerReset={() => {
+            setUpdated(null);
+            bumpRefresh();
+            router.push("/dashboard/conversations");
+          }}
           refreshTick={refreshTick}
           inspectorOpen={inspectorOpen}
           onToggleInspector={() => setInspectorOpen((open) => !open)}
