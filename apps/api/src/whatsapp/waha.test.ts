@@ -196,4 +196,54 @@ describe("WahaProvider", () => {
       chatId: "147575780941958@lid",
     });
   });
+
+  it("resolves @lid inbound JIDs to real phone numbers from metadata and replies to the @lid", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ id: "waha-reply-1" }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const provider = new WahaProvider(CONFIG, { typingDelayMs: { min: 0, max: 0 }, minGapMs: 0 });
+    const parsed = await provider.parseInbound({
+      event: "message",
+      session: "default",
+      payload: {
+        id: "msg-lid-meta",
+        from: "277210376184056@lid",
+        body: "Salam",
+        _data: {
+          notifyName: "faizan45640",
+          key: { remoteJidAlt: "923454655247@s.whatsapp.net" },
+        },
+      },
+    });
+    expect(parsed.messages[0]?.from).toBe("+923454655247");
+
+    await provider.sendText("+923454655247", "Waalaikum assalam!");
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toMatchObject({
+      chatId: "277210376184056@lid",
+    });
+  });
+
+  it("falls back to WAHA /api/{session}/lids/{lid} lookup when metadata lacks real phone", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ pn: "923287639522@c.us" }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const provider = new WahaProvider(CONFIG, { typingDelayMs: { min: 0, max: 0 }, minGapMs: 0 });
+    const parsed = await provider.parseInbound({
+      event: "message",
+      session: "default",
+      payload: {
+        id: "msg-lid-api",
+        from: "207722133885052@lid",
+        body: "Hello",
+      },
+    });
+    expect(parsed.messages[0]?.from).toBe("+923287639522");
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      "https://waha.example.com/api/default/lids/207722133885052%40lid",
+    );
+  });
 });

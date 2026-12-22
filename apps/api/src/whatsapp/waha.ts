@@ -71,6 +71,36 @@ export function fromWahaChatId(chatId: string): string | null {
   return local ? `+${local}` : null;
 }
 
+function phoneFromJidIfReal(candidate: unknown): string | null {
+  if (typeof candidate !== "string") return null;
+  const trimmed = candidate.trim();
+  if (!trimmed || trimmed.endsWith("@lid") || trimmed.endsWith("@g.us") || trimmed === "status@broadcast") {
+    return null;
+  }
+  return fromWahaChatId(trimmed);
+}
+
+/**
+ * Checks known WAHA/Baileys/GOWS metadata fields for the real phone JID when
+ * `payload.from` is a privacy-masked `@lid` identifier.
+ */
+function extractPhoneFromWahaData(data: Record<string, unknown> | undefined): string | null {
+  if (!data) return null;
+  const key = data.key as Record<string, unknown> | undefined;
+  const info = data.Info as Record<string, unknown> | undefined;
+  for (const candidate of [
+    key?.remoteJidAlt,
+    key?.senderPn,
+    key?.participantAlt,
+    info?.SenderAlt,
+    data.senderPn,
+  ]) {
+    const phone = phoneFromJidIfReal(candidate);
+    if (phone) return phone;
+  }
+  return null;
+}
+
 const wahaMessagePayloadSchema = z.object({
   id: z.string().min(1),
   from: z.string().min(1),
@@ -193,9 +223,17 @@ export class WahaProvider implements WhatsAppProvider {
       const msg = wahaMessagePayloadSchema.safeParse(parsed.data.payload);
       if (!msg.success || msg.data.fromMe) return { messages: [], statuses: [] };
 
-      const from = fromWahaChatId(msg.data.from);
+      const rawFrom = msg.data.from.trim();
+      let from = fromWahaChatId(rawFrom);
       if (!from) return { messages: [], statuses: [] };
-      this.chatIdByFrom.set(from, msg.data.from);
+
+      if (rawFrom.endsWith("@lid")) {
+        const fromMeta = extractPhoneFromWahaData(msg.data._data);
+        const resolved = fromMeta ?? (await this.resolveLidToPhone(rawFrom));
+        if (resolved) from = resolved;
+      }
+
+      this.chatIdByFrom.set(from, rawFrom);
 
       const media: MessageMedia[] = [];
       if (msg.data.media?.url) {
@@ -231,6 +269,22 @@ export class WahaProvider implements WhatsAppProvider {
     }
 
     return { messages: [], statuses: [] };
+  }
+
+  private async resolveLidToPhone(lid: string): Promise<string | null> {
+    try {
+      const url = `${this.config.baseUrl}/api/${encodeURIComponent(this.config.session)}/lids/${encodeURIComponent(lid)}`;
+      const response = await fetch(url, {
+        method: "GET",
+        headers: { "X-Api-Key": this.config.apiKey },
+        signal: AbortSignal.timeout(3_000),
+      });
+      if (!response.ok) return null;
+      const data = (await response.json()) as { pn?: string | null } | null;
+      return phoneFromJidIfReal(data?.pn);
+    } catch {
+      return null;
+    }
   }
 
   private async postTyping(endpoint: "startTyping" | "stopTyping", chatId: string): Promise<void> {
