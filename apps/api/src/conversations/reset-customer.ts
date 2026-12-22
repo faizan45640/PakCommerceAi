@@ -109,12 +109,13 @@ export async function resetConversationCustomer(
       const variantIds = [...qtyByVariant.keys()];
       const { data: variants, error: varErr } = await admin
         .from("product_variants")
-        .select("id, quantity_on_hand")
+        .select("id, quantity_on_hand, track_inventory")
         .eq("workspace_id", workspaceId)
         .in("id", variantIds);
       if (varErr) throw new Error(varErr.message, { cause: varErr });
 
       for (const variant of variants ?? []) {
+        if (!variant.track_inventory) continue;
         const variantId = String(variant.id);
         const currentQty = Number(variant.quantity_on_hand ?? 0);
         const delta = qtyByVariant.get(variantId) ?? 0;
@@ -126,7 +127,10 @@ export async function resetConversationCustomer(
           p_reason: "correction",
           p_note: "Customer reset: restocked from deleted test orders",
         });
-        if (adjustErr) throw new Error(adjustErr.message, { cause: adjustErr });
+        if (adjustErr) {
+          if (adjustErr.message?.includes("stock_not_tracked")) continue;
+          throw new Error(adjustErr.message, { cause: adjustErr });
+        }
         restockedVariantIds.push(variantId);
       }
     }
