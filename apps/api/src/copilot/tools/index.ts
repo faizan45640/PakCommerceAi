@@ -3,6 +3,7 @@ import { getSchemaTool } from "./read/get-schema.js";
 import { queryDatabaseTool } from "./read/query-database.js";
 import { getCustomerProfileTool } from "./read/get-customer-profile.js";
 import { searchProductsTool } from "./read/search-products.js";
+import { addProductVariantsTool } from "./write/add-variants.js";
 import { createDraftOrderTool } from "./write/create-draft-order.js";
 import { createProductTool } from "./write/create-product.js";
 import { updateProductDetailsTool } from "./write/update-product.js";
@@ -40,6 +41,7 @@ export function createCopilotTools(auth: SellerContext) {
     updateProductPrice: updateProductPriceTool(auth),
     updateProductDetails: updateProductDetailsTool(auth),
     createProduct: createProductTool(auth),
+    addProductVariants: addProductVariantsTool(auth),
     createDraftOrder: createDraftOrderTool(auth),
   };
 }
