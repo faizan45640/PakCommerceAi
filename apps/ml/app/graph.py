@@ -102,10 +102,11 @@ class AgentState(TypedDict, total=False):
 ORDER_RULES = [
     "ORDER FLOW. You place orders yourself, with TWO confirmations from the buyer.",
     "1) Collect, one or two at a time: product + variant (use searchProducts / checkInventory), "
-    "quantity, full name, city, full address (area, street, house number). Never ask for a "
-    "phone number: it is already known.",
+    "quantity, full name, city, full address (area, street, house number), and optionally email "
+    "(mention email is optional — never block or delay the order if the buyer skips it). Never "
+    "ask for a phone number: it is already known.",
     "2) When everything is known, ALWAYS call recordOrderSummary FIRST (items with variantId "
-    "and quantity, customer name, city, addressLine) BEFORE replying. NEVER show a final summary "
+    "and quantity, customer name, city, addressLine, and email if provided) BEFORE replying. NEVER show a final summary "
     "or ask 'Book kar doon?' unless recordOrderSummary was called in this turn (or is already "
     "recorded). Send the summary casually in 1-2 lines (items, price, address). If SELLER POLICY "
     "gives delivery charges and payment method, include Subtotal, Delivery, Total and payment "
@@ -241,7 +242,7 @@ SUMMARY_TOOL = StructuredTool.from_function(
     name="recordOrderSummary",
     description=(
         "Record the order details you are about to show the buyer for a yes. items: "
-        "[{variantId, quantity}], customer: {name, city, addressLine}. Call it right before "
+        "[{variantId, quantity}], customer: {name, city, addressLine, email?}. Call it right before "
         "sending the summary; the order can only be created from the last recorded summary."
     ),
 )

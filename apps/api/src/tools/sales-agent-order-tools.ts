@@ -93,6 +93,13 @@ export const createOrderDraftInputSchema = z.object({
     name: z.string().trim().min(1).max(120).describe("Buyer's name for delivery"),
     city: z.string().trim().min(1).max(80),
     addressLine: z.string().trim().min(5).max(300).describe("Full delivery address"),
+    email: z
+      .string()
+      .trim()
+      .email()
+      .max(160)
+      .optional()
+      .describe("Optional email address for order updates/receipt"),
   }),
   paymentMethod: z.enum(["cod", "prepaid"]).default("cod"),
   notes: z.string().trim().max(300).optional(),
@@ -200,6 +207,7 @@ export async function createOrderDraft(ctx: ToolContext, input: CreateOrderDraft
         phone: conversation.buyer_phone,
         city: input.customer.city,
         addressLine: input.customer.addressLine,
+        ...(input.customer.email ? { email: input.customer.email } : {}),
       },
       items: lines,
       ...(input.notes ? { note: input.notes } : {}),

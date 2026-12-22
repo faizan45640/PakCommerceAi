@@ -38,10 +38,44 @@ export interface ExternalOrderInput {
   items: ExternalOrderLineItem[];
 }
 
-function cleanPhone(raw: string | null | undefined): string {
+function cleanPhone(raw: string | null | undefined): string | null {
   const digits = (raw ?? "").replace(/[^\d+]/g, "");
   if (digits.length >= 5 && digits.length <= 32) return digits;
-  return "+923000000000";
+  return null;
+}
+
+/**
+ * Resolves a unique phone key for an external order:
+ * 1. If the order carries a valid phone number, use it.
+ * 2. Else if it has an email matching an existing customer in this workspace, reuse that customer's phone.
+ * 3. Else use a unique per-order digit fallback (never a shared placeholder like +923000000000)
+ *    so unrelated phone-less buyers never merge into one Customer 360 profile.
+ */
+async function resolveCustomerPhone(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  admin: any,
+  input: ExternalOrderInput,
+): Promise<string> {
+  const direct = cleanPhone(input.customerPhone);
+  if (direct) return direct;
+
+  const email = input.customerEmail?.trim().toLowerCase() || null;
+  if (email) {
+    const { data: matched } = await admin
+      .from("customers")
+      .select("phone")
+      .eq("workspace_id", input.store.workspace_id)
+      .ilike("email", email)
+      .limit(1)
+      .maybeSingle();
+    if (matched?.phone && typeof matched.phone === "string") {
+      return matched.phone;
+    }
+  }
+
+  const orderDigits = input.externalOrderId.replace(/\D/g, "");
+  const suffix = orderDigits.length >= 5 ? orderDigits.slice(-15) : String(Date.now());
+  return `999${suffix}`.slice(0, 32);
 }
 
 function cleanCity(raw: string | null | undefined): string {
@@ -137,6 +171,8 @@ export async function importExternalOrder(
     .join(" — ")
     .slice(0, 1000);
 
+  const resolvedPhone = await resolveCustomerPhone(untyped(admin), input);
+
   const { data: orderRow, error: orderErr } = await untyped(admin)
     .from("orders")
     .insert({
@@ -147,7 +183,7 @@ export async function importExternalOrder(
       created_via: "store_webhook",
       payment_method: input.paymentMethod,
       customer_name: cleanName(input.customerName),
-      customer_phone: cleanPhone(input.customerPhone),
+      customer_phone: resolvedPhone,
       customer_email: input.customerEmail?.trim() || null,
       customer_city: cleanCity(input.customerCity),
       customer_address_line: input.customerAddressLine?.trim().slice(0, 300) || null,
