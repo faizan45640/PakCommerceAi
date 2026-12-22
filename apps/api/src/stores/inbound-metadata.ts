@@ -179,7 +179,12 @@ export async function applyInboundProductMetadataAndFanOut(
   }
 }
 
-/** Removes stale external links and pending offers when a product is deleted on Shopify/WooCommerce. */
+/**
+ * Handles a product deleted on Shopify/WooCommerce (3-way delete):
+ * 1. Removes the stale external link row(s) for the source store and dismisses any pending offer.
+ * 2. Soft-archives the central product in PakCommerce (`status = "archived"`).
+ * 3. Fans `status: "archived"` out to all OTHER connected stores (`archived` on Shopify, `trash` on WooCommerce).
+ */
 export async function handleInboundProductDeleted(input: {
   storeId: string;
   workspaceId: string;
@@ -187,6 +192,21 @@ export async function handleInboundProductDeleted(input: {
 }): Promise<void> {
   const admin = createApiSupabaseAdminClient();
   const nowIso = new Date().toISOString();
+
+  // Read linked product_id(s) before deleting the source store's link rows.
+  const { data: linkRows } = await untyped(admin)
+    .from("product_external_links")
+    .select("product_id")
+    .eq("store_id", input.storeId)
+    .eq("workspace_id", input.workspaceId)
+    .eq("external_product_id", input.externalProductId);
+
+  const affectedProductIds = [
+    ...new Set(
+      ((linkRows ?? []) as Array<{ product_id: string }>).map((row) => row.product_id),
+    ),
+  ];
+
   await Promise.all([
     untyped(admin)
       .from("product_external_links")
@@ -202,4 +222,19 @@ export async function handleInboundProductDeleted(input: {
       .eq("external_product_id", input.externalProductId)
       .eq("status", "pending"),
   ]);
+
+  for (const productId of affectedProductIds) {
+    await untyped(admin)
+      .from("products")
+      .update({ status: "archived", archived_at: nowIso })
+      .eq("id", productId)
+      .eq("workspace_id", input.workspaceId);
+
+    void pushProductEditsToConnectedStores(
+      input.workspaceId,
+      productId,
+      { status: "archived" },
+      { excludeStoreIds: [input.storeId], triggeredBy: "webhook" },
+    );
+  }
 }
