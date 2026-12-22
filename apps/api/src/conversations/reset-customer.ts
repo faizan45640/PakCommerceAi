@@ -87,8 +87,9 @@ export async function resetConversationCustomer(
   }
   const restockOrderIds = candidateRestockIds.filter((orderId) => !externalOrderIds.has(orderId));
 
-  // 4. Aggregate quantities to restock per variant and apply via adjust_stock RPC.
-  const restockedVariantIds: string[] = [];
+  // 4. Snapshot quantities to restock per variant BEFORE deleting orders
+  // (actual adjust_stock runs AFTER order deletion succeeds so retries never double-restock).
+  const qtyByVariant = new Map<string, number>();
   if (restockOrderIds.length > 0) {
     const { data: items, error: itemsErr } = await admin
       .from("order_items")
@@ -97,67 +98,57 @@ export async function resetConversationCustomer(
       .in("order_id", restockOrderIds);
     if (itemsErr) throw new Error(itemsErr.message, { cause: itemsErr });
 
-    const qtyByVariant = new Map<string, number>();
     for (const item of items ?? []) {
       const variantId = typeof item.variant_id === "string" ? item.variant_id : null;
       const qty = Number(item.quantity ?? 0);
       if (!variantId || !Number.isFinite(qty) || qty <= 0) continue;
       qtyByVariant.set(variantId, (qtyByVariant.get(variantId) ?? 0) + qty);
     }
-
-    if (qtyByVariant.size > 0) {
-      const variantIds = [...qtyByVariant.keys()];
-      const { data: variants, error: varErr } = await admin
-        .from("product_variants")
-        .select("id, quantity_on_hand, track_inventory")
-        .eq("workspace_id", workspaceId)
-        .in("id", variantIds);
-      if (varErr) throw new Error(varErr.message, { cause: varErr });
-
-      for (const variant of variants ?? []) {
-        if (!variant.track_inventory) continue;
-        const variantId = String(variant.id);
-        const currentQty = Number(variant.quantity_on_hand ?? 0);
-        const delta = qtyByVariant.get(variantId) ?? 0;
-        if (delta <= 0) continue;
-        const { error: adjustErr } = await auth.db.rpc("adjust_stock", {
-          p_workspace_id: workspaceId,
-          p_variant_id: variantId,
-          p_target_quantity: currentQty + delta,
-          p_reason: "correction",
-          p_note: "Customer reset: restocked from deleted test orders",
-        });
-        if (adjustErr) {
-          if (adjustErr.message?.includes("stock_not_tracked")) continue;
-          throw new Error(adjustErr.message, { cause: adjustErr });
-        }
-        restockedVariantIds.push(variantId);
-      }
-    }
   }
 
   // 5. Delete in FK-safe order (orders -> conversations -> customer).
+  // Delete `orders` directly so Postgres ON DELETE CASCADE removes `order_items`,
+  // `order_status_history`, and `order_external_links` cleanly without firing the
+  // non-draft line-item freeze check while the parent order still exists.
   if (orderIdList.length > 0) {
-    const { error: histErr } = await admin
-      .from("order_status_history")
-      .delete()
-      .eq("workspace_id", workspaceId)
-      .in("order_id", orderIdList);
-    if (histErr) throw new Error(histErr.message, { cause: histErr });
-
-    const { error: itemDelErr } = await admin
-      .from("order_items")
-      .delete()
-      .eq("workspace_id", workspaceId)
-      .in("order_id", orderIdList);
-    if (itemDelErr) throw new Error(itemDelErr.message, { cause: itemDelErr });
-
     const { error: orderDelErr } = await admin
       .from("orders")
       .delete()
       .eq("workspace_id", workspaceId)
       .in("id", orderIdList);
     if (orderDelErr) throw new Error(orderDelErr.message, { cause: orderDelErr });
+  }
+
+  // 6. Now that orders are deleted, restock tracked variants via adjust_stock RPC.
+  const restockedVariantIds: string[] = [];
+  if (qtyByVariant.size > 0) {
+    const variantIds = [...qtyByVariant.keys()];
+    const { data: variants, error: varErr } = await admin
+      .from("product_variants")
+      .select("id, quantity_on_hand, track_inventory")
+      .eq("workspace_id", workspaceId)
+      .in("id", variantIds);
+    if (varErr) throw new Error(varErr.message, { cause: varErr });
+
+    for (const variant of variants ?? []) {
+      if (!variant.track_inventory) continue;
+      const variantId = String(variant.id);
+      const currentQty = Number(variant.quantity_on_hand ?? 0);
+      const delta = qtyByVariant.get(variantId) ?? 0;
+      if (delta <= 0) continue;
+      const { error: adjustErr } = await auth.db.rpc("adjust_stock", {
+        p_workspace_id: workspaceId,
+        p_variant_id: variantId,
+        p_target_quantity: currentQty + delta,
+        p_reason: "correction",
+        p_note: "Customer reset: restocked from deleted test orders",
+      });
+      if (adjustErr) {
+        if (adjustErr.message?.includes("stock_not_tracked")) continue;
+        throw new Error(adjustErr.message, { cause: adjustErr });
+      }
+      restockedVariantIds.push(variantId);
+    }
   }
 
   if (convIdList.length > 0) {
