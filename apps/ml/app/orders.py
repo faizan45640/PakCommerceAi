@@ -163,14 +163,22 @@ def looks_like_pk_city(city: str) -> bool:
 _ADDRESS_HINT = re.compile(
     r"\d|house|ghar|flat|plot|street|\bst\b|gali|road|\brd\b|block|sector|phase|society|colony"
     r"|town|mohalla|muhalla|chowk|market|bazaar|bazar|nagar|apartment|villa|lane|avenue|near"
-    r"|opposite|behind|area|محلہ|گلی|سڑک|مکان|بلاک",
+    r"|opposite|behind|area|scheme|enclave|homes|heights|residency|quarters|mess|barrack|cantt"
+    r"|cantonment|village|gaon|chak|goth|basti|mauza|moza|tehsil|district|zilla|zila|adda|pul"
+    r"|dera|killa|deh|chah|qasba|abadi|pind|p/o|post\s+office|union\s+council|ward|khas|sharif"
+    r"|university|\buni\b|campus|hostel|hall|department|dept|college|school|office|plaza|mall"
+    r"|tower|center|centre|factory|mills?|bank|masjid|mosque|hospital|clinic|pump|station|stop"
+    r"|terminal|gate|park|garden|stadium"
+    r"|\b(?:uet|lums|nust|fast|comsats|giki|iba|lse|ucp|umt|bzu|qau|aku|gcu|nuces)\b"
+    r"|محلہ|گلی|سڑک|مکان|بلاک|گاؤں|چک|گوٹھ|بستی|موضع|تحصیل|ضلع|ڈیرہ"
+    r"|یونیورسٹی|کیمپس|ہاسٹل|کالج|اسکول|ہسپتال|دفتر|مسجد|چوک|بازار|مارکیٹ|اڈہ|پل",
     re.IGNORECASE,
 )
 
 
 def address_is_specific(address: str) -> bool:
     text = address.strip()
-    return len(text.split()) >= 2 and len(text) >= 10 and bool(_ADDRESS_HINT.search(text))
+    return len(text.split()) >= 2 and len(text) >= 7 and bool(_ADDRESS_HINT.search(text))
 
 
 def norm(text: Any) -> str:

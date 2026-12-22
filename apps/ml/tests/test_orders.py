@@ -465,6 +465,38 @@ def test_vague_address_asks_for_detail(chat: Chat, shop: Shop) -> None:
     assert shop.count("createOrderDraft") == 0
 
 
+@pytest.mark.parametrize(
+    "address",
+    [
+        "UET New Campus",
+        "LUMS Hostel Lahore",
+        "NUST H-12",
+        "COMSATS University Gate 1",
+        "Chak 45 GB",
+        "Chak 45",
+        "Village Kotli",
+        "Goth Haji Usman",
+        "Basti Malook",
+        "Mauza Sherpur",
+        "Tehsil Jaranwala",
+        "یونیورسٹی کیمپس ہاسٹل",
+        "گاؤں کوٹلی",
+        "چک نمبر ۴۵",
+    ],
+)
+def test_pakistani_university_and_rural_addresses_accepted(address: str) -> None:
+    from app.orders import address_is_specific
+
+    assert address_is_specific(address) is True
+
+
+@pytest.mark.parametrize("address", ["Gulberg", "Lahore", "home", "campus", "village"])
+def test_single_word_addresses_still_rejected(address: str) -> None:
+    from app.orders import address_is_specific
+
+    assert address_is_specific(address) is False
+
+
 def test_quantity_above_limit_is_blocked(chat: Chat, shop: Shop) -> None:
     out = chat.say(
         "25 pieces",
