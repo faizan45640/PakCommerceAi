@@ -254,6 +254,61 @@ SUMMARY_TOOL = StructuredTool.from_function(
 )
 
 
+def _summarize_tool_outputs(outputs: list[Any], max_chars: int = 8000) -> str:
+    """Compact factual summary for audit_reply so real prices are never truncated away."""
+    if not outputs:
+        return ""
+    lines: list[str] = []
+    for out in outputs:
+        if not isinstance(out, dict):
+            lines.append(str(out))
+            continue
+        products = out.get("products")
+        if isinstance(products, list):
+            for p in products:
+                if not isinstance(p, dict):
+                    continue
+                name = p.get("name") or p.get("title") or "item"
+                p_from = p.get("priceFromPkr")
+                p_to = p.get("priceToPkr")
+                variants = p.get("variants") if isinstance(p.get("variants"), list) else []
+                v_parts = [
+                    f"{v.get('label')}: Rs {v.get('pricePkr')}"
+                    f" ({'inStock' if v.get('inStock') else 'outOfStock'})"
+                    for v in variants
+                    if isinstance(v, dict)
+                ]
+                price_range = f"Rs {p_from}" if p_from == p_to else f"Rs {p_from}-{p_to}"
+                detail = "; ".join(v_parts) if v_parts else ("inStock" if p.get("inStock") else "outOfStock")
+                lines.append(f"- {name} ({price_range}): {detail}")
+        elif "variants" in out and ("name" in out or "productId" in out):
+            name = out.get("name") or "item"
+            variants = out.get("variants") if isinstance(out.get("variants"), list) else []
+            v_parts = [
+                f"{v.get('label')}: Rs {v.get('pricePkr')}"
+                f" ({'inStock' if v.get('inStock') else 'outOfStock'})"
+                for v in variants
+                if isinstance(v, dict)
+            ]
+            lines.append(f"- {name}: {'; '.join(v_parts) or 'none'}")
+        elif "order" in out and isinstance(out["order"], dict):
+            o = out["order"]
+            lines.append(
+                f"- order {o.get('orderRef')} status={o.get('status')} "
+                f"subtotal=Rs {o.get('subtotalPkr')} shipping=Rs {o.get('shippingFeePkr')} "
+                f"total=Rs {o.get('totalPkr')} payment={o.get('paymentMethod')}"
+            )
+        elif "orderRef" in out or "totalPkr" in out:
+            lines.append(
+                f"- order {out.get('orderRef')} status={out.get('status')} "
+                f"subtotal=Rs {out.get('subtotalPkr')} shipping=Rs {out.get('shippingFeePkr')} "
+                f"total=Rs {out.get('totalPkr')} payment={out.get('paymentMethod')}"
+            )
+        else:
+            lines.append(str(out))
+    return "\n".join(lines)[:max_chars]
+
+
 def _order_event(name: str, args: dict[str, Any], data: Any) -> dict[str, str] | None:
     """Order events for Node, derived only from successful tool results."""
     if name == "createOrderDraft":
@@ -516,10 +571,11 @@ def build_graph(
                 if not policy_text and violates_policy(text, order_facts(outputs)):
                     return handoff("policy_unavailable")
                 if not want_human:
+                    audit_summary = _summarize_tool_outputs(outputs)
                     audit = await audit_reply(
                         text,
                         policy_text=policy_text,
-                        tool_outputs_summary=str(outputs)[:1500] if outputs else "",
+                        tool_outputs_summary=audit_summary,
                     )
                     if audit and audit.violations:
                         fix_hint = (
@@ -536,7 +592,7 @@ def build_graph(
                             recheck = await audit_reply(
                                 text,
                                 policy_text=policy_text,
-                                tool_outputs_summary=str(outputs)[:1500] if outputs else "",
+                                tool_outputs_summary=audit_summary,
                             )
                             if recheck and recheck.has_hard_violation:
                                 log.warning(
