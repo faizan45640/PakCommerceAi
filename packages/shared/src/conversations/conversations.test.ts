@@ -191,15 +191,14 @@ describe("reachability and buyer messages", () => {
 });
 
 describe("message media", () => {
-  it("accepts https URLs", () => {
-    const media = { url: "https://api.twilio.com/m/1", contentType: "image/jpeg" };
-    expect(messageMediaSchema.safeParse(media).success).toBe(true);
+  it("accepts https and http URLs", () => {
+    expect(messageMediaSchema.safeParse({ url: "https://api.twilio.com/m/1", contentType: "image/jpeg" }).success).toBe(true);
+    expect(messageMediaSchema.safeParse({ url: "http://waha.local:3000/api/files/a.oga", contentType: "audio/ogg" }).success).toBe(true);
   });
 
   it.each([
     "javascript:alert(1)",
     "data:text/html;base64,AAAA",
-    "http://example.com/a.jpg",
     "ftp://x.test/a",
   ])("rejects %s", (url) => {
     expect(messageMediaSchema.safeParse({ url, contentType: "image/jpeg" }).success).toBe(false);

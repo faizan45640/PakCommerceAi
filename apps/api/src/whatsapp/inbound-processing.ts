@@ -59,7 +59,18 @@ export async function processInbound(
       if (isPermanent(error)) {
         if (error instanceof ZodError) {
           const paths = error.issues.map((issue) => `${issue.path.join(".") || "(root)"}:${issue.code}`).join(", ");
-          console.error(`whatsapp ${label} skipped: invalid ZodError [${paths}]`);
+          const mediaUrlHint =
+            parsed.messages[0]?.media[0]?.url
+              ? (() => {
+                  try {
+                    const u = new URL(parsed.messages[0]!.media[0]!.url);
+                    return ` url=${u.protocol}//${u.host}`;
+                  } catch {
+                    return ` url=unparseable(len=${parsed.messages[0]!.media[0]!.url.length})`;
+                  }
+                })()
+              : "";
+          console.error(`whatsapp ${label} skipped: invalid ZodError [${paths}]${mediaUrlHint}`);
         } else {
           console.error(`whatsapp ${label} skipped: invalid`, error instanceof Error ? error.name : "error");
         }
