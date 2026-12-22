@@ -25,6 +25,7 @@ export interface ProductEditPatch {
   status?: "active" | "draft" | "archived";
   tags?: string[];
   categories?: string[];
+  imageUrls?: string[];
   variants?: ProductEditVariantPatch[];
 }
 
@@ -445,6 +446,7 @@ export async function pushProductEditsToStores(
         ...(input.patch.status !== undefined ? { status: input.patch.status } : {}),
         ...(input.patch.tags !== undefined ? { tags: input.patch.tags } : {}),
         ...(input.patch.categories !== undefined ? { categories: input.patch.categories } : {}),
+        ...(input.patch.imageUrls !== undefined ? { imageUrls: input.patch.imageUrls } : {}),
         ...(mappedVariants.length > 0 ? { variants: mappedVariants } : {}),
       });
       await untyped(admin)

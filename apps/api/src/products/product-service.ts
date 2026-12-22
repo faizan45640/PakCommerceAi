@@ -276,17 +276,22 @@ export async function updateProduct(
   if (input.categoryIds !== undefined && input.categoryIds.length > 0) {
     void applyCategorySyncRules(auth, updated.workspaceId, id, input.categoryIds);
   }
-  // Push title, description, status, tag, or category edits outbound to enabled connected stores (non-blocking).
+  // Push title, description, status, tag, category, or image edits outbound to enabled connected stores (non-blocking).
   if (
     input.title !== undefined ||
     input.description !== undefined ||
     input.status !== undefined ||
     input.tags !== undefined ||
-    input.categoryIds !== undefined
+    input.categoryIds !== undefined ||
+    input.images !== undefined
   ) {
     const categories =
       input.categoryIds !== undefined
         ? await resolveCategoryNamesForIds(auth.db, updated.workspaceId, input.categoryIds)
+        : undefined;
+    const imageUrls =
+      input.images !== undefined
+        ? updated.images.map((img) => img.url).filter(Boolean)
         : undefined;
     void pushProductEditsToConnectedStores(updated.workspaceId, id, {
       ...(input.title !== undefined ? { title: input.title } : {}),
@@ -294,6 +299,7 @@ export async function updateProduct(
       ...(input.status !== undefined ? { status: input.status } : {}),
       ...(input.tags !== undefined ? { tags: input.tags } : {}),
       ...(categories !== undefined ? { categories } : {}),
+      ...(imageUrls !== undefined ? { imageUrls } : {}),
     });
   }
   return updated;

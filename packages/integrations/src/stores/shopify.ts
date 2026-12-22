@@ -456,6 +456,9 @@ export class ShopifyStoreConnector implements StoreConnector {
     if (input.status !== undefined) patch.status = input.status;
     if (input.tags !== undefined) patch.tags = input.tags.join(", ");
     if (input.categories !== undefined) patch.product_type = input.categories[0] ?? "";
+    if (input.imageUrls !== undefined) {
+      patch.images = input.imageUrls.map((src) => ({ src }));
+    }
     if (input.variants && input.variants.length > 0) {
       patch.variants = input.variants.map((v) => ({
         id: Number(v.externalVariantId) || v.externalVariantId,

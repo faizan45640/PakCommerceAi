@@ -544,6 +544,9 @@ export class WooCommerceStoreConnector implements StoreConnector {
       const wooCategories = await this.resolveCategoryIds(input.categories);
       if (wooCategories !== undefined) patch.categories = wooCategories;
     }
+    if (input.imageUrls !== undefined) {
+      patch.images = input.imageUrls.map((src) => ({ src }));
+    }
 
     for (const variant of input.variants ?? []) {
       const isVariation = variant.externalVariantId !== input.externalProductId;
