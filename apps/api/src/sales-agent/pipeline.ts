@@ -11,6 +11,7 @@ import { z } from "zod";
 import { createApiSupabaseAdminClient } from "../lib/supabase.js";
 import { getActiveWhatsApp, type ActiveWhatsApp } from "../whatsapp/factory.js";
 import { loadSalesAgentSettings } from "./settings-service.js";
+import { transcribeMessageMedia, type MessageMediaRecord } from "./voice-transcription.js";
 
 /**
  * AI reply pipeline (T-079): inbound buyer message -> sales agent (apps/ml) ->
@@ -190,13 +191,32 @@ async function runTurn(db: AppSupabaseClient, input: AgentTurnInput, deps: Pipel
 
   const history = await loadHistory(db, input.conversationId, input.messageId, trigger.created_at);
 
+  // Transcribe inbound WhatsApp voice notes via gemini-transcribe-1 before calling apps/ml.
+  const rawMedia = Array.isArray(trigger.media)
+    ? (trigger.media as MessageMediaRecord[])
+    : [];
+  const { media: enrichedMedia, changed: mediaChanged } = await transcribeMessageMedia(rawMedia, {
+    env: deps.env,
+    fetchImpl: deps.fetchImpl,
+  });
+  if (mediaChanged) {
+    await db
+      .from("messages")
+      .update({ media: enrichedMedia as import("@pakcommerce/integrations/supabase").Json })
+      .eq("id", input.messageId)
+      .eq("conversation_id", input.conversationId);
+  }
+
   const response = await callAgent(
     {
       conversationId: input.conversationId,
       message: {
         body: trigger.body ?? "",
-        media: (Array.isArray(trigger.media) ? trigger.media : []).map((item) => ({
-          contentType: String((item as { contentType?: unknown }).contentType ?? ""),
+        media: enrichedMedia.map((item) => ({
+          contentType: String(item.contentType ?? ""),
+          ...(typeof item.transcript === "string" && item.transcript.trim()
+            ? { transcript: item.transcript.trim() }
+            : {}),
         })),
       },
       history,
