@@ -347,6 +347,38 @@ describe("agent turn", () => {
     expect(state.conversation.state).toBe("human_takeover");
   });
 
+  it("includes voice-note transcripts in history (including media-only turns)", async () => {
+    state.messages = [
+      {
+        id: "m-voice-only",
+        direction: "inbound",
+        body: null,
+        media: [{ url: "https://media.test/v1.ogg", contentType: "audio/ogg", transcript: "Ye black kurta L mein hai?" }],
+        status: "received",
+        created_at: "2026-11-15T10:00:00.000Z",
+      },
+      {
+        id: "m-mixed",
+        direction: "inbound",
+        body: "Aur delivery charges?",
+        media: [{ url: "https://media.test/v2.ogg", contentType: "audio/ogg", transcript: "Lahore ke liye" }],
+        status: "received",
+        created_at: "2026-11-15T10:00:30.000Z",
+      },
+      inbound("m1", "Price bata dein", 1),
+    ];
+    const fetchImpl = vi.fn(async () => jsonResponse(agentOk()));
+    scheduleAgentTurn(turn(), deps(fetchImpl as unknown as typeof fetch));
+    await whenAgentIdle();
+
+    const [, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    const body = JSON.parse(String(init.body));
+    expect(body.history).toEqual([
+      { role: "user", content: "Ye black kurta L mein hai?" },
+      { role: "user", content: "Aur delivery charges?\nLahore ke liye" },
+    ]);
+  });
+
   it("skips the turn silently when the seller turned the AI off", async () => {
     state.settings = { ai_enabled: false, policy_text: null };
     const fetchImpl = vi.fn();

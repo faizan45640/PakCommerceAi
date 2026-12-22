@@ -121,7 +121,7 @@ describe("sales agent settings API", () => {
       workspaceId: alice.workspaceId,
       aiEnabled: false,
       policyText: "",
-      autoConfirmOrders: true,
+      autoConfirmOrders: false,
       shippingFee: { amountMinor: 0, currency: "PKR" },
     });
 
