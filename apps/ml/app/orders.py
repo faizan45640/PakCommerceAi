@@ -191,6 +191,7 @@ def gate_summary(
     known_variants: set[str],
     asked: set[str],
     new_asked: set[str],
+    address_ok: bool | None = None,
 ) -> str | None:
     """Validate the order details before a summary is shown; None means they are fine."""
     items = args.get("items") or []
@@ -216,11 +217,14 @@ def gate_summary(
         new_asked.add(city_key)
         return "blocked: ambiguous_city. Ask the buyer to confirm which Pakistani city this is."
     addr_key = f"addr:{norm(customer['addressLine'])}"
-    if not address_is_specific(customer["addressLine"]) and addr_key not in asked:
+    is_specific = (
+        address_ok if address_ok is not None else address_is_specific(customer["addressLine"])
+    )
+    if not is_specific and addr_key not in asked:
         new_asked.add(addr_key)
         return (
             "blocked: ambiguous_address. Ask for the area and street / house number "
-            "(and a nearby landmark)."
+            "(or a specific campus, village/chak, or nearby landmark)."
         )
     return None
 

@@ -22,6 +22,7 @@ from langgraph.graph import END, START, StateGraph
 from app.decisions import (
     FRUSTRATION_THRESHOLD,
     audit_reply,
+    decide_address_specificity,
     decide_turn,
     is_confident_cancel,
     is_confident_yes,
@@ -35,6 +36,7 @@ from app.orders import (
     gate_summary,
     is_bare_no,
     is_bare_yes,
+    norm,
     order_facts,
     parse_output,
     pending_hint,
@@ -625,11 +627,20 @@ def build_graph(
                         )
                         ok = False
                     else:
+                        customer_arg = args.get("customer") or {}
+                        addr_arg = str(customer_arg.get("addressLine") or "").strip()
+                        city_arg = str(customer_arg.get("city") or "").strip()
+                        address_ok: bool | None = None
+                        if addr_arg and f"addr:{norm(addr_arg)}" not in asked:
+                            address_ok = await decide_address_specificity(
+                                addr_arg, city=city_arg
+                            )
                         blocked = gate_summary(
                             args,
                             known_variants=known_variants | new_variants,
                             asked=asked,
                             new_asked=new_asked,
+                            address_ok=address_ok,
                         )
                         if blocked:
                             content, ok = blocked, False

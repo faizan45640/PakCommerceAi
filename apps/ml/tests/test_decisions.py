@@ -182,3 +182,31 @@ async def test_audit_reply_error_returns_none() -> None:
         aio=SimpleNamespace(decisions=_FakeDecisions(error=RuntimeError("timeout")))
     )
     assert await audit_reply("Salam!", client=err_client) is None
+
+
+@pytest.mark.anyio
+async def test_decide_address_specificity_accepts_and_rejects() -> None:
+    from app.decisions import decide_address_specificity
+
+    ok_client = SimpleNamespace(
+        aio=SimpleNamespace(
+            decisions=_FakeDecisions(answers={"address_deliverable": SimpleNamespace(noul=0.92)})
+        )
+    )
+    assert (
+        await decide_address_specificity("UET KSK hostel", city="Lahore", client=ok_client) is True
+    )
+
+    vague_client = SimpleNamespace(
+        aio=SimpleNamespace(
+            decisions=_FakeDecisions(answers={"address_deliverable": SimpleNamespace(noul=0.18)})
+        )
+    )
+    assert await decide_address_specificity("Gulberg", city="Lahore", client=vague_client) is False
+
+    err_client = SimpleNamespace(
+        aio=SimpleNamespace(decisions=_FakeDecisions(error=RuntimeError("boom")))
+    )
+    assert (
+        await decide_address_specificity("Chak 45 GB", city="Faisalabad", client=err_client) is None
+    )
