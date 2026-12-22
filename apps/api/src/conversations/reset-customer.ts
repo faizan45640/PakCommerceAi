@@ -106,19 +106,18 @@ export async function resetConversationCustomer(
     }
   }
 
-  // 5. Delete in FK-safe order (orders -> conversations -> customer).
-  // Delete `orders` directly so Postgres ON DELETE CASCADE removes `order_items`,
-  // `order_status_history`, and `order_external_links` cleanly without firing the
-  // non-draft line-item freeze check while the parent order still exists.
-  if (orderIdList.length > 0) {
-    const { error: orderDelErr } = await admin
-      .from("orders")
-      .delete()
-      .eq("workspace_id", workspaceId)
-      .in("id", orderIdList);
-    if (orderDelErr) throw new Error(orderDelErr.message, { cause: orderDelErr });
-  }
-
+  // 5. Delete orders, messages, conversations, customer_notes, and customer
+  // atomically via the service_role-only `reset_customer_data` RPC (which sets
+  // the transaction-local `pakcommerce.allow_order_lifecycle_change` flag so
+  // non-draft orders and their line items cascade-delete cleanly).
+  const { error: resetErr } = await (admin as any).rpc("reset_customer_data", {
+    p_workspace_id: workspaceId,
+    p_customer_id: customerId,
+    p_conversation_ids: convIdList,
+    p_order_ids: orderIdList,
+  });
+  if (resetErr) throw new Error(resetErr.message, { cause: resetErr });
+  const customerDeleted = Boolean(customerId);
   // 6. Now that orders are deleted, restock tracked variants via adjust_stock RPC.
   const restockedVariantIds: string[] = [];
   if (qtyByVariant.size > 0) {
@@ -151,41 +150,7 @@ export async function resetConversationCustomer(
     }
   }
 
-  if (convIdList.length > 0) {
-    const { error: msgDelErr } = await admin
-      .from("messages")
-      .delete()
-      .eq("workspace_id", workspaceId)
-      .in("conversation_id", convIdList);
-    if (msgDelErr) throw new Error(msgDelErr.message, { cause: msgDelErr });
-
-    const { error: convDelErr } = await admin
-      .from("conversations")
-      .delete()
-      .eq("workspace_id", workspaceId)
-      .in("id", convIdList);
-    if (convDelErr) throw new Error(convDelErr.message, { cause: convDelErr });
-  }
-
-  let customerDeleted = false;
-  if (customerId) {
-    const { error: notesErr } = await admin
-      .from("customer_notes")
-      .delete()
-      .eq("workspace_id", workspaceId)
-      .eq("customer_id", customerId);
-    if (notesErr) throw new Error(notesErr.message, { cause: notesErr });
-
-    const { error: custDelErr } = await admin
-      .from("customers")
-      .delete()
-      .eq("workspace_id", workspaceId)
-      .eq("id", customerId);
-    if (custDelErr) throw new Error(custDelErr.message, { cause: custDelErr });
-    customerDeleted = true;
-  }
-
-  // 6. Best-effort wipe of LangGraph checkpoint memory for every deleted thread.
+  // 7. Best-effort wipe of LangGraph checkpoint memory for every deleted thread.
   const mlUrl = process.env.ML_URL?.trim();
   const token = process.env.AGENT_SERVICE_TOKEN?.trim();
   if (mlUrl && token && convIdList.length > 0) {
