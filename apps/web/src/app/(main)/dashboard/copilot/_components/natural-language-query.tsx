@@ -17,6 +17,7 @@ const WRITE_TOOLS = new Set([
   "updateProductPrice",
   "updateProductDetails",
   "createProduct",
+  "addProductVariants",
   "createDraftOrder",
 ]);
 
@@ -100,6 +101,21 @@ function changeLines(toolName: string, input: Record<string, unknown>): string[]
     return lines;
   }
 
+  if (toolName === "addProductVariants") {
+    const title = String(input.productTitle || "this product");
+    const variants = Array.isArray(input.variants) ? (input.variants as Record<string, unknown>[]) : [];
+    const lines = [
+      `Add ${variants.length} new ${variants.length === 1 ? "variant" : "variants"} to “${title}”.`,
+    ];
+    for (const v of variants.slice(0, 6)) {
+      lines.push(`${String(v.title || "Variant")}: ${formatRs(v.pricePkr)}, ${String(v.quantity ?? 0)} pieces.`);
+    }
+    if (variants.length > 6) {
+      lines.push(`…and ${variants.length - 6} more variants.`);
+    }
+    return lines;
+  }
+
   if (toolName === "createDraftOrder") {
     const customer = (input.customer ?? {}) as Record<string, unknown>;
     const items = Array.isArray(input.items) ? (input.items as Record<string, unknown>[]) : [];
@@ -131,6 +147,7 @@ function approvalTitle(toolName: string): string {
   if (toolName === "updateProductPrice") return "Change this price?";
   if (toolName === "updateProductDetails") return "Update this product?";
   if (toolName === "createProduct") return "Add this product?";
+  if (toolName === "addProductVariants") return "Add these variants?";
   if (toolName === "createDraftOrder") return "Create this draft order?";
   return "Save this change?";
 }
@@ -140,6 +157,7 @@ function savedTitle(toolName: string): string {
   if (toolName === "updateProductPrice") return "Price updated";
   if (toolName === "updateProductDetails") return "Product updated";
   if (toolName === "createProduct") return "Product added";
+  if (toolName === "addProductVariants") return "Variants added";
   if (toolName === "createDraftOrder") return "Draft order created";
   return "Change saved";
 }
