@@ -17,12 +17,13 @@ describe("AI SDK adapter", () => {
     expect(registryNames).toEqual(Object.keys(createCopilotTools(auth)).sort());
   });
 
-  it("keeps the approval map: the five write tools, nothing else", () => {
+  it("keeps the approval map: the six write tools, nothing else", () => {
     expect(toolApprovalMap(getTools({ audience: "copilot" }))).toEqual({
       mutateDatabase: "user-approval",
       updateProductStock: "user-approval",
       updateProductPrice: "user-approval",
       updateProductDetails: "user-approval",
+      createProduct: "user-approval",
       createDraftOrder: "user-approval",
     });
   });

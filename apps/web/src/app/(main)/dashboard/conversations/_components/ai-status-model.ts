@@ -32,6 +32,7 @@ const TOOL_LABELS: Record<string, string> = {
   updateProductStock: "Stock update",
   updateProductPrice: "Price update",
   updateProductDetails: "Product update",
+  createProduct: "New product",
 };
 
 export function toolLabel(tool: string): string {
