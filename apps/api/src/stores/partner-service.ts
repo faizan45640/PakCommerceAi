@@ -357,6 +357,91 @@ export async function importPartnerProduct(
     };
   }
 
+  // BUG #2 fix: if this owner product was previously imported under an earlier
+  // (e.g. revoked) share, re-link the new share to the existing partner copy
+  // instead of hitting a 409 slug/SKU conflict on createProduct().
+  const { data: priorLinks } = await untyped(admin)
+    .from("partner_catalog_links")
+    .select(
+      "owner_variant_id, partner_product_id, partner_variant_id",
+    )
+    .eq("owner_workspace_id", share.owner_workspace_id)
+    .eq("partner_workspace_id", input.workspaceId)
+    .eq("owner_product_id", sourceProduct.id);
+  const priorLinkRows = (priorLinks ?? []) as Array<{
+    owner_variant_id: string;
+    partner_product_id: string;
+    partner_variant_id: string;
+  }>;
+  if (priorLinkRows.length > 0) {
+    const existingPartnerProductId = priorLinkRows[0]!.partner_product_id;
+    const seenOwnerVariants = new Set<string>();
+    const relinkRows = priorLinkRows
+      .filter((row) => {
+        if (seenOwnerVariants.has(row.owner_variant_id)) return false;
+        seenOwnerVariants.add(row.owner_variant_id);
+        return true;
+      })
+      .map((row) => ({
+        share_id: share.id,
+        owner_workspace_id: share.owner_workspace_id,
+        owner_seller_id: share.owner_seller_id,
+        owner_product_id: sourceProduct.id,
+        owner_variant_id: row.owner_variant_id,
+        partner_workspace_id: input.workspaceId,
+        partner_seller_id: auth.sellerId,
+        partner_product_id: row.partner_product_id,
+        partner_variant_id: row.partner_variant_id,
+      }));
+    const { error: relinkErr } = await untyped(admin)
+      .from("partner_catalog_links")
+      .insert(relinkRows);
+    if (relinkErr && relinkErr.code !== "23505") {
+      throw new Error(relinkErr.message, { cause: relinkErr });
+    }
+    await propagatePartnerStock(
+      share.owner_workspace_id,
+      relinkRows.map((row) => row.owner_variant_id),
+    );
+
+    await recordPartnerAccess({
+      share,
+      partnerWorkspaceId: input.workspaceId,
+      partnerSellerId: auth.sellerId,
+      partnerEmail: email,
+      action: "import_product",
+      productId: sourceProduct.id,
+    });
+
+    let publishedStoreId: string | null = null;
+    if (input.storeId) {
+      try {
+        await publishProductToStore(
+          auth,
+          input.workspaceId,
+          existingPartnerProductId,
+          input.storeId,
+        );
+        publishedStoreId = input.storeId;
+        await recordPartnerAccess({
+          share,
+          partnerWorkspaceId: input.workspaceId,
+          partnerSellerId: auth.sellerId,
+          partnerEmail: email,
+          action: "publish_product",
+          productId: existingPartnerProductId,
+        });
+      } catch (error) {
+        if (!(error instanceof ConflictError)) throw error;
+      }
+    }
+    return {
+      partnerProductId: existingPartnerProductId,
+      created: false,
+      publishedStoreId,
+    };
+  }
+
   const [{ data: sourceVariantsData }, { data: sourceImagesData }] = await Promise.all([
     untyped(auth.db)
       .from("product_variants")
@@ -433,6 +518,29 @@ export async function importPartnerProduct(
   if (links.length > 0) {
     const { error: linkErr } = await untyped(admin).from("partner_catalog_links").insert(links);
     if (linkErr) throw new Error(linkErr.message, { cause: linkErr });
+  }
+
+  // BUG #1 fix: createProduct leaves quantity_on_hand null, so seed the partner's
+  // initial tracked stock directly from the owner's variants via setStoreStock.
+  for (let index = 0; index < sourceVariants.length; index += 1) {
+    const sourceVariant = sourceVariants[index]!;
+    const partnerVariant = created.variants[index];
+    if (!partnerVariant || !sourceVariant.track_inventory || sourceVariant.quantity_on_hand === null) {
+      continue;
+    }
+    try {
+      await setStoreStock({
+        workspaceId: input.workspaceId,
+        variantId: partnerVariant.id,
+        targetQuantity: sourceVariant.quantity_on_hand,
+        performedBy: auth.sellerId,
+        note: "Initial stock copied from shared partner catalog",
+        reason: "correction",
+        ensureTracked: true,
+      });
+    } catch (error) {
+      console.warn("[partner] Could not seed initial partner stock:", error);
+    }
   }
 
   await recordPartnerAccess({
