@@ -359,29 +359,30 @@ function ToolCallCard({
       }
     | undefined;
 
+  // Hide transient failed read-tool retries (e.g. a SQL self-correction) from the chat UI.
+  if (failed || output?.status === "error") {
+    return null;
+  }
+
   const label = toolName === "searchProducts" ? "Your products" : "Your shop";
 
   const icon = <PackageSearch className="size-3.5" />;
 
   const summary = running
     ? "Checking…"
-    : failed || output?.status === "error"
-      ? "Could not check that"
-      : output?.products !== undefined
-        ? `Found ${output.count ?? output.products.length}`
-        : output?.rowCount !== undefined
-          ? `Found ${output.rowCount}`
-          : "Done";
+    : output?.products !== undefined
+      ? `Found ${output.count ?? output.products.length}`
+      : output?.rowCount !== undefined
+        ? `Found ${output.rowCount}`
+        : "Done";
 
   return (
     <div
       className={cn(
         "my-1.5 flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs transition-colors",
-        failed || output?.status === "error"
-          ? "border-destructive/30 bg-destructive/5 text-destructive"
-          : running
-            ? "border-primary/20 bg-primary/5 text-muted-foreground"
-            : "border-border/60 bg-muted/30 text-muted-foreground",
+        running
+          ? "border-primary/20 bg-primary/5 text-muted-foreground"
+          : "border-border/60 bg-muted/30 text-muted-foreground",
       )}
     >
       <span className="shrink-0">{running ? <Loader2 className="size-3.5 animate-spin" /> : icon}</span>
@@ -396,7 +397,13 @@ function messageHasVisibleContent(message: UIMessage): boolean {
     if (part.type === "text") return part.text.trim().length > 0;
     if (isToolUIPart(part)) {
       const name = getToolName(part);
-      return name !== "getSchema";
+      if (name === "getSchema") return false;
+      const isReadTool = name === "searchProducts" || name === "queryDatabase";
+      if (isReadTool) {
+        const out = part.output as { status?: string } | undefined;
+        if (part.state === "output-error" || out?.status === "error") return false;
+      }
+      return true;
     }
     return false;
   });
