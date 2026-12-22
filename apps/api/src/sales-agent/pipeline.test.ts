@@ -164,6 +164,7 @@ function deps(fetchImpl: typeof fetch, extra: Partial<PipelineDeps> = {}): Pipel
     env: ENV,
     fetchImpl,
     getWhatsApp: () => ({ name: "simulator", provider, workspaceId: null }),
+    debounceMs: 0,
     ...extra,
   };
 }
@@ -408,6 +409,34 @@ describe("agent turn", () => {
 
     expect(fetchImpl).not.toHaveBeenCalled();
     expect(state.conversation.handoff_reason).toBeNull();
+  });
+
+  it("coalesces 5 rapid-fire bubbles within the debounce window into a single reply (EDGE-01)", async () => {
+    state.messages = [
+      inbound("b1", "AoA", 0),
+      inbound("b2", "black hoodie chahiye", 1),
+      inbound("b3", "size L", 2),
+      inbound("b4", "Lahore", 3),
+      inbound("b5", "mera naam Bilal hai", 4),
+    ];
+    const fetchImpl = vi.fn(async () => jsonResponse(agentOk({ reply: "Bilal bhai, Black Hoodie L Lahore ready." })));
+    const d = deps(fetchImpl as unknown as typeof fetch, { debounceMs: 40 });
+    for (const id of ["b1", "b2", "b3", "b4", "b5"]) {
+      scheduleAgentTurn(turn(id), d);
+    }
+    await whenAgentIdle();
+
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const [, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    const body = JSON.parse(String(init.body));
+    expect(body.message.body).toBe("mera naam Bilal hai");
+    expect(body.history).toEqual([
+      { role: "user", content: "AoA" },
+      { role: "user", content: "black hoodie chahiye" },
+      { role: "user", content: "size L" },
+      { role: "user", content: "Lahore" },
+    ]);
+    expect(provider.sent).toHaveLength(1);
   });
 
   it("runs two inbound messages in a row as two ordered, non-overlapping turns", async () => {

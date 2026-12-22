@@ -40,6 +40,8 @@ export const AGENT_TIMEOUT_MS = 90_000;
 export const AGENT_COLD_START_RETRIES = 2;
 /** Pause between cold-start retries so the free-tier ML service can finish booting. */
 export const AGENT_COLD_START_RETRY_MS = 8_000;
+/** Coalesce rapid-fire buyer bubbles (EDGE-01) into a single agent turn. */
+export const AGENT_DEBOUNCE_MS = 2_500;
 const TRANSIENT_AGENT_STATUSES = new Set([502, 503, 504]);
 export const HISTORY_LIMIT = 20;
 export const AI_UNAVAILABLE = "AI unavailable";
@@ -60,6 +62,8 @@ export interface PipelineDeps {
   timeoutMs?: number;
   /** Override cold-start retry pause (tests). */
   coldStartRetryMs?: number;
+  /** Override burst-coalescing debounce window in ms (defaults to AGENT_DEBOUNCE_MS). */
+  debounceMs?: number;
 }
 
 const agentResponseSchema = z.object({
@@ -98,21 +102,21 @@ export function describeHandoffReason(code: string | null | undefined): string {
 
 const tails = new Map<string, Promise<void>>();
 const inflight = new Set<Promise<void>>();
+const debounceTimers = new Map<string, NodeJS.Timeout>();
+const pendingTurns = new Map<string, { input: AgentTurnInput; deps: PipelineDeps }>();
 
-/** Resolves when every queued or running turn has finished. For tests. */
-export async function whenAgentIdle(): Promise<void> {
-  while (inflight.size > 0) await Promise.allSettled([...inflight]);
+function resolveDebounceMs(deps: PipelineDeps): number {
+  if (deps.debounceMs !== undefined) return Math.max(0, deps.debounceMs);
+  const env = deps.env ?? process.env;
+  const raw = env.AGENT_DEBOUNCE_MS?.trim();
+  if (raw !== undefined && raw !== "") {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed >= 0) return parsed;
+  }
+  return AGENT_DEBOUNCE_MS;
 }
 
-/** `SALES_AGENT_PIPELINE=off` disables the pipeline (used by tests that do not want it). */
-function pipelineDisabled(env: NodeJS.ProcessEnv): boolean {
-  return env.SALES_AGENT_PIPELINE?.trim().toLowerCase() === "off";
-}
-
-/** Queues a turn behind any earlier turn for the same conversation. Never throws. */
-export function scheduleAgentTurn(input: AgentTurnInput, deps: PipelineDeps = {}): void {
-  if (pipelineDisabled(deps.env ?? process.env)) return;
-
+function enqueueTurn(input: AgentTurnInput, deps: PipelineDeps): void {
   const previous = tails.get(input.conversationId) ?? Promise.resolve();
   const next = previous.then(() => runAgentTurn(input, deps));
   tails.set(input.conversationId, next);
@@ -121,6 +125,49 @@ export function scheduleAgentTurn(input: AgentTurnInput, deps: PipelineDeps = {}
     inflight.delete(next);
     if (tails.get(input.conversationId) === next) tails.delete(input.conversationId);
   });
+}
+
+/** Resolves when every debounced, queued, or running turn has finished. For tests. */
+export async function whenAgentIdle(): Promise<void> {
+  while (debounceTimers.size > 0 || inflight.size > 0) {
+    if (inflight.size > 0) {
+      await Promise.allSettled([...inflight]);
+    } else {
+      await sleep(10);
+    }
+  }
+}
+
+/** `SALES_AGENT_PIPELINE=off` disables the pipeline (used by tests that do not want it). */
+function pipelineDisabled(env: NodeJS.ProcessEnv): boolean {
+  return env.SALES_AGENT_PIPELINE?.trim().toLowerCase() === "off";
+}
+
+/**
+ * Queues a turn behind any earlier turn for the same conversation, coalescing
+ * rapid-fire bubbles within the debounce window (EDGE-01). Never throws.
+ */
+export function scheduleAgentTurn(input: AgentTurnInput, deps: PipelineDeps = {}): void {
+  if (pipelineDisabled(deps.env ?? process.env)) return;
+
+  const waitMs = resolveDebounceMs(deps);
+  if (waitMs === 0) {
+    enqueueTurn(input, deps);
+    return;
+  }
+
+  const existingTimer = debounceTimers.get(input.conversationId);
+  if (existingTimer) clearTimeout(existingTimer);
+
+  pendingTurns.set(input.conversationId, { input, deps });
+  const timer = setTimeout(() => {
+    debounceTimers.delete(input.conversationId);
+    const latest = pendingTurns.get(input.conversationId);
+    pendingTurns.delete(input.conversationId);
+    if (latest) enqueueTurn(latest.input, latest.deps);
+  }, waitMs);
+  timer.unref?.();
+  debounceTimers.set(input.conversationId, timer);
 }
 
 /**
@@ -482,7 +529,7 @@ export async function sweepStaleConversations(deps: PipelineDeps = {}, now = Dat
 
     let handedOff = 0;
     for (const row of data ?? []) {
-      if (tails.has(row.id)) continue;
+      if (tails.has(row.id) || debounceTimers.has(row.id)) continue;
       await handOff(db, { workspaceId: row.workspace_id, conversationId: row.id, messageId: "" }, SWEEP_HANDOFF_REASON);
       handedOff += 1;
     }
