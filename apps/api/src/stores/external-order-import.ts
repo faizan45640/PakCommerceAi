@@ -173,44 +173,39 @@ export async function importExternalOrder(
 
   const resolvedPhone = await resolveCustomerPhone(untyped(admin), input);
 
-  const { data: orderRow, error: orderErr } = await untyped(admin)
-    .from("orders")
-    .insert({
-      workspace_id: input.store.workspace_id,
-      seller_id: input.store.seller_id,
-      status: "draft",
-      channel: input.channel,
-      created_via: "store_webhook",
-      payment_method: input.paymentMethod,
-      customer_name: cleanName(input.customerName),
-      customer_phone: resolvedPhone,
-      customer_email: input.customerEmail?.trim() || null,
-      customer_city: cleanCity(input.customerCity),
-      customer_address_line: input.customerAddressLine?.trim().slice(0, 300) || null,
-      subtotal_amount_minor: subtotalMinor,
-      shipping_fee_amount_minor: shippingMinor,
-      total_amount_minor: totalMinor,
-      currency: "PKR",
-      note: noteText,
-    })
-    .select("id")
-    .single();
+  // Use the atomic `create_draft_order` RPC so `orders`, `order_items`, and
+  // `order_status_history` commit in one transaction (satisfying the deferred
+  // `orders_header_money_integrity` constraint trigger).
+  const { data: orderIdData, error: orderErr } = await untyped(admin).rpc(
+    "create_draft_order",
+    {
+      payload: {
+        workspace_id: input.store.workspace_id,
+        seller_id: input.store.seller_id,
+        performed_by: input.store.seller_id,
+        channel: input.channel,
+        created_via: "store_webhook",
+        payment_method: input.paymentMethod,
+        customer_name: cleanName(input.customerName),
+        customer_phone: resolvedPhone,
+        customer_email: input.customerEmail?.trim() || null,
+        customer_city: cleanCity(input.customerCity),
+        customer_address_line: input.customerAddressLine?.trim().slice(0, 300) || null,
+        subtotal_amount_minor: subtotalMinor,
+        shipping_fee_amount_minor: shippingMinor,
+        total_amount_minor: totalMinor,
+        currency: "PKR",
+        note: noteText,
+        items: matchedItems,
+      },
+    },
+  );
 
-  if (orderErr || !orderRow?.id) {
+  const orderId = typeof orderIdData === "string" ? orderIdData : null;
+  if (orderErr || !orderId) {
     console.error("[external-order-import] Failed to create order:", orderErr);
     return { imported: false, orderId: null };
   }
-
-  const orderId = orderRow.id as string;
-
-  await untyped(admin).from("order_items").insert(
-    matchedItems.map((item) => ({
-      ...item,
-      order_id: orderId,
-      workspace_id: input.store.workspace_id,
-      seller_id: input.store.seller_id,
-    })),
-  );
 
   await untyped(admin).from("order_external_links").insert({
     store_id: input.store.id,
@@ -219,15 +214,6 @@ export async function importExternalOrder(
     external_order_id: input.externalOrderId,
     external_order_number: input.externalOrderNumber,
     order_id: orderId,
-  });
-
-  await untyped(admin).from("order_status_history").insert({
-    order_id: orderId,
-    workspace_id: input.store.workspace_id,
-    seller_id: input.store.seller_id,
-    from_status: null,
-    to_status: "draft",
-    note: `Imported from ${input.channel === "shopify" ? "Shopify" : "WooCommerce"} (${refLabel})`,
   });
 
   // Only count orders that were actually imported (matched at least one linked line item).
