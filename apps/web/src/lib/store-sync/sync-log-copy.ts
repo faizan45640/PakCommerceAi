@@ -20,6 +20,9 @@ export function importResultSentence(
     if (/inventory update|product update|Default Title/i.test(summary)) {
       return `Couldn't send stock update. ${summary}`;
     }
+    if (/variants have not been changed|do not belong to the product|Shopify request failed \(422\)/i.test(summary)) {
+      return `Couldn't send product changes. ${summary}`;
+    }
     return `Couldn't bring products in. ${summary}`;
   }
   if (log.fetchedCount === 0) return "The store has no products yet, so there was nothing to bring in.";
