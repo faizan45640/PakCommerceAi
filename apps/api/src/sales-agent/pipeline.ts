@@ -43,7 +43,7 @@ export const AGENT_COLD_START_RETRY_MS = 8_000;
 /** Coalesce rapid-fire buyer bubbles (EDGE-01) into a single agent turn. */
 export const AGENT_DEBOUNCE_MS = 2_500;
 const TRANSIENT_AGENT_STATUSES = new Set([502, 503, 504]);
-export const HISTORY_LIMIT = 20;
+export const HISTORY_LIMIT = 30;
 export const AI_UNAVAILABLE = "AI unavailable";
 
 export interface AgentTurnInput {

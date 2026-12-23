@@ -208,7 +208,7 @@ def system_prompt(
 
 
 def _turns(state: AgentState) -> list[dict[str, str]]:
-    return (state.get("history") or state.get("transcript") or [])[-10:]
+    return (state.get("history") or state.get("transcript") or [])[-MAX_TRANSCRIPT_TURNS:]
 
 
 def _to_messages(turns: list[dict[str, str]]) -> list[BaseMessage]:
