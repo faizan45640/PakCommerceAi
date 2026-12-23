@@ -467,9 +467,38 @@ export class ShopifyStoreConnector implements StoreConnector {
       }));
     }
 
-    await this.requestJson(
-      this.endpoint(`/products/${encodeURIComponent(input.externalProductId)}.json`),
-      { method: "PUT", body: JSON.stringify({ product: patch }) },
-    );
+    try {
+      await this.requestJson(
+        this.endpoint(`/products/${encodeURIComponent(input.externalProductId)}.json`),
+        { method: "PUT", body: JSON.stringify({ product: patch }) },
+      );
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      const staleMatch = msg.match(
+        /do not exist or do not belong to the product:\s*\[([^\]]+)\]/i,
+      );
+      if (staleMatch && Array.isArray(patch.variants)) {
+        const staleIds = new Set(
+          staleMatch[1]!
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean),
+        );
+        const validVariants = (patch.variants as Array<{ id: string | number }>).filter(
+          (v) => !staleIds.has(String(v.id)),
+        );
+        if (validVariants.length > 0) {
+          patch.variants = validVariants;
+        } else {
+          delete patch.variants;
+        }
+        await this.requestJson(
+          this.endpoint(`/products/${encodeURIComponent(input.externalProductId)}.json`),
+          { method: "PUT", body: JSON.stringify({ product: patch }) },
+        );
+        return;
+      }
+      throw error;
+    }
   }
 }

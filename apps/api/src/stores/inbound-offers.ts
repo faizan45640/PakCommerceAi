@@ -224,6 +224,27 @@ export async function recordInboundProductOffer(input: {
     return;
   }
 
+  // Suppress self-echo offers when PakCommerce just published a product/variant
+  // whose SKU already exists in this workspace.
+  const skus = [
+    ...new Set(
+      (input.product.variants ?? [])
+        .map((v) => v.sku?.trim())
+        .filter((sku): sku is string => Boolean(sku)),
+    ),
+  ];
+  if (skus.length > 0 && !existing) {
+    const { data: matchingVariants } = await untyped(admin)
+      .from("product_variants")
+      .select("id")
+      .eq("workspace_id", input.workspaceId)
+      .in("sku", skus)
+      .limit(1);
+    if (Array.isArray(matchingVariants) && matchingVariants.length > 0) {
+      return;
+    }
+  }
+
   const row = {
     store_id: input.storeId,
     workspace_id: input.workspaceId,
