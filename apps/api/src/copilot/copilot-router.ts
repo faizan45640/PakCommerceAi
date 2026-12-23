@@ -121,11 +121,15 @@ export function resolveSupersededApprovals(messages: UIMessage[]): UIMessage[] {
       const p = part as Record<string, unknown>;
       if (p && p.state === "approval-requested") {
         changed = true;
+        const toolName =
+          typeof p.toolName === "string"
+            ? p.toolName
+            : typeof p.type === "string" && p.type.startsWith("tool-")
+              ? p.type.slice(5)
+              : "action";
         return {
-          ...p,
-          state: "output-error",
-          errorText:
-            "Not executed: the seller sent a new message before approving this change, so nothing was saved.",
+          type: "text",
+          text: `[Pending ${toolName} approval card was not clicked before the seller sent a new message, so nothing was saved.]`,
         } as UIMessage["parts"][number];
       }
       return part;
@@ -258,11 +262,19 @@ copilotRouter.post("/chat", async (req: Request, res: Response, next: NextFuncti
       });
     } catch (error) {
       if (!(error instanceof TypeValidationError)) throw error;
-      // An old tool part no longer matches the current tools. Keep the new
-      // turn rather than refusing the whole chat.
+      // An old tool part no longer matches the current tools. Strip only
+      // tool parts from earlier messages instead of wiping the whole chat.
       console.error("Copilot history failed validation:", error);
+      const textOnly = messages.map((msg, index) =>
+        index === messages.length - 1
+          ? msg
+          : {
+              ...msg,
+              parts: msg.parts.filter((part) => part.type === "text"),
+            },
+      ).filter((msg) => msg.parts.length > 0);
       validated = await validateUIMessages({
-        messages: [message],
+        messages: textOnly,
         tools: tools as Parameters<typeof validateUIMessages>[0]["tools"],
       });
     }

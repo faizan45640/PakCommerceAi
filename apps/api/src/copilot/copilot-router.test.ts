@@ -90,7 +90,7 @@ describe("copilot routes", () => {
 });
 
 describe("resolveSupersededApprovals", () => {
-  it("converts dangling approval-requested parts to output-error when a new user message arrives", () => {
+  it("converts dangling approval-requested parts to safe text notes when a new user message arrives", () => {
     const messages = [
       { id: "u1", role: "user", parts: [{ type: "text", text: "Change price" }] },
       {
@@ -111,8 +111,8 @@ describe("resolveSupersededApprovals", () => {
 
     const resolved = resolveSupersededApprovals(messages);
     const part = resolved[1]!.parts[0] as unknown as Record<string, unknown>;
-    expect(part.state).toBe("output-error");
-    expect(String(part.errorText)).toContain("nothing was saved");
+    expect(part.type).toBe("text");
+    expect(String(part.text)).toContain("nothing was saved");
   });
 
   it("leaves approval-requested parts untouched when the incoming message is an assistant approval response", () => {
